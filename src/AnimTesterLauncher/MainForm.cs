@@ -135,7 +135,7 @@ public sealed class MainForm : Form
         _launchButton.ForeColor = Color.White;
         _launchButton.FlatStyle = FlatStyle.Flat;
         _launchButton.FlatAppearance.BorderSize = 0;
-        _launchButton.Click += (_, _) => LaunchGame();
+        _launchButton.Click += async (_, _) => await UpdateModsAndLaunchGameAsync();
 
         _installButton.Text = "Atualizar mods + iniciar jogo";
         _installButton.Width = 245;
@@ -417,7 +417,7 @@ public sealed class MainForm : Form
             SaveSettings();
             _installButton.Enabled = false;
             _launchButton.Enabled = false;
-            _statusLabel.Text = "Conectando ao GitHub e verificando Anim-Tester + Speedometer...";
+            _statusLabel.Text = "Baixando o manifesto atual e verificando os scripts Lua do GitHub...";
             WriteLauncherLog("Starting GitHub mod update.");
 
             Exception? updateError = null;
