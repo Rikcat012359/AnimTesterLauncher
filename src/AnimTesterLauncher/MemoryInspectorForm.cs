@@ -190,6 +190,11 @@ internal sealed class MemoryInspectorForm : Form
             "Float", "Double", "Byte (signed)", "2 Bytes (signed)", "4 Bytes (signed)", "8 Bytes (signed)"
         });
         _dataType.SelectedIndex = 2;
+        _dataType.SelectedIndexChanged += (_, _) =>
+        {
+            if (!_scanInProgress && _candidates.Count > 0)
+                ResetScan();
+        };
         _dataType.Width = 150;
         StyleControl(_dataType);
         firstRow.Controls.Add(_dataType);
