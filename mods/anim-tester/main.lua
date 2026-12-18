@@ -1,5 +1,5 @@
 -- name: Anim-Tester
--- description: tiny mod to test player animations \n\n \\#d0a0f0\\-wibblus
+-- description: Teste de animações do Mario (Anim-Tester).
 
 -- Match gate:
 -- Controls and the test HUD stay disabled until the local network player has
