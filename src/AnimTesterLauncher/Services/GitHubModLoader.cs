@@ -32,7 +32,7 @@ internal static class GitHubModLoader
             new[] { "hook_chat_command(\"anim-test\"", "HOOK_ON_HUD_RENDER", "HOOK_BEFORE_MARIO_UPDATE" }),
         new(
             "speedometer",
-            "https://raw.githubusercontent.com/Rikcat012359/AnimTesterLauncher/af992f4b321e6b94a9ca8a6b8483296fd91fd6b8/mods/speedometer/main.lua",
+            "https://raw.githubusercontent.com/Rikcat012359/AnimTesterLauncher/38be90aa779597ff8f2335e7da6c160062668035/mods/speedometer/main.lua",
             "b2086de31f9d6998f6c358eb29faa195db771aaf",
             "-- name: Speedometer",
             new[] { "hook_mod_menu_checkbox(", "HOOK_ON_HUD_RENDER", "gMarioStates[0].forwardVel" })

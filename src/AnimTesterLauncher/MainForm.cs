@@ -371,7 +371,7 @@ public sealed class MainForm : Form
             // Starting the game never depends on an internet request.
             using Process process = GameLauncher.StartOriginalGame(executable);
             WriteLauncherLog("Game started without waiting for remote updates. PID=" + process.Id);
-            _statusLabel.Text = $"SM64CoopDX iniciado sem atualização remota.\\r\\nExecutável: {executable}\\r\\nProcesso: {process.Id}\\r\\nUse \"Atualizar mods + iniciar jogo\" para baixar as versões verificadas do GitHub antes da próxima inicialização.";
+            _statusLabel.Text = $"SM64CoopDX iniciado sem atualização remota.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\nUse \"Atualizar mods + iniciar jogo\" para baixar as versões verificadas do GitHub antes da próxima inicialização.";
             RefreshGameProcessStatus();
         }
         catch (Exception ex)
@@ -399,7 +399,7 @@ public sealed class MainForm : Form
 
             if (!Sm64CoopDxPaths.IsNativeUserDataFolder(userDataFolder, out string expected))
             {
-                MessageBox.Show(this, $"Selecione a pasta de dados detectada pelo jogo:\\n{expected}",
+                MessageBox.Show(this, $"Selecione a pasta de dados detectada pelo jogo:\n{expected}",
                     "Pasta AppData incompatível", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -439,21 +439,21 @@ public sealed class MainForm : Form
             if (updateError is not null)
             {
                 string message = gameAlreadyRunning
-                    ? "O SM64CoopDX já estava aberto. A atualização falhou; os mods locais foram preservados.\\r\\n\\r\\n"
-                    : "O SM64CoopDX foi iniciado mesmo com a falha de atualização. Os arquivos locais anteriores foram preservados.\\r\\n\\r\\n";
+                    ? "O SM64CoopDX já estava aberto. A atualização falhou; os mods locais foram preservados.\r\n\r\n"
+                    : "O SM64CoopDX foi iniciado mesmo com a falha de atualização. Os arquivos locais anteriores foram preservados.\r\n\r\n";
                 message += "Erro ao baixar/verificar os mods: " + updateError.Message +
-                    "\\r\\n\\r\\nLog: " + GetLauncherLogPath();
+                    "\r\n\r\nLog: " + GetLauncherLogPath();
                 _statusLabel.Text = message;
                 MessageBox.Show(this, message, "Atualização do GitHub falhou", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else
             {
                 string message = gameAlreadyRunning
-                    ? updateResult + "\\r\\n\\r\\nO jogo já estava aberto; feche e abra novamente para carregar os arquivos atualizados."
-                    : updateResult + "\\r\\n\\r\\nSM64CoopDX iniciado. Ative Speedometer e Anim-Tester em Mods & Gamemodes.";
+                    ? updateResult + "\r\n\r\nO jogo já estava aberto; feche e abra novamente para carregar os arquivos atualizados."
+                    : updateResult + "\r\n\r\nSM64CoopDX iniciado. Ative Speedometer e Anim-Tester em Mods & Gamemodes.";
                 if (processId.HasValue)
                 {
-                    message += "\\r\\nProcesso: " + processId.Value;
+                    message += "\r\nProcesso: " + processId.Value;
                 }
                 _statusLabel.Text = message;
                 MessageBox.Show(this, message, "Atualização concluída", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -462,7 +462,7 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             WriteLauncherLog("Launcher could not complete update-and-start operation.", ex);
-            MessageBox.Show(this, ex.Message + "\\r\\n\\r\\nLog: " + GetLauncherLogPath(),
+            MessageBox.Show(this, ex.Message + "\r\n\r\nLog: " + GetLauncherLogPath(),
                 "Falha ao atualizar/iniciar", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally

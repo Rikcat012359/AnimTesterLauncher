@@ -5,7 +5,7 @@
 - O Launcher procura o processo `sm64coopdx.exe` uma vez por segundo e mostra PID e título da janela.
 - O botão **Focar jogo** tenta restaurar e trazer a janela do SM64CoopDX para frente.
 - **Iniciar SM64CoopDX** inicia sem qualquer download remoto.
-- **Atualizar mods + iniciar jogo** verifica e baixa os dois scripts; se o download falhar, o jogo ainda é iniciado e o erro fica registrado em `%LocalAppData%\\AnimTesterLauncher\\launcher.log`.
+- **Atualizar mods + iniciar jogo** verifica e baixa os dois scripts; se o download falhar, o jogo ainda é iniciado e o erro fica registrado em `%LocalAppData%\AnimTesterLauncher\\launcher.log`.
 - **Simular 100% no Launcher** executa uma simulação isolada da interface do EXE. O resultado não é enviado ao jogo e não conta como consentimento real.
 - **Copiar comando para teste solo** copia `/anim-test-simulate-approval` para a área de transferência e tenta focar o jogo.
 - No Lua, o comando de teste só concede aprovação simulada quando a partida está sincronizada e existe exatamente um jogador conectado. Se houver mais participantes, ele recusa a simulação e mantém a votação pública normal de 75%.
