@@ -21,11 +21,10 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 3. Abra `AnimTesterLauncher.exe`.
 4. Selecione a pasta onde está `sm64coopdx.exe`.
 5. Confirme a pasta AppData que o jogo realmente utiliza.
-6. Clique em **Instalar / atualizar Anim-Tester**.
-7. Clique em **Iniciar SM64CoopDX**.
-8. Entre em uma partida e aguarde a sincronização da área. O mod informa no chat quando estiver habilitado.
-9. Use `/anim-test` ou `Z + D-pad Down` para entrar no teste.
-
+6. Clique em **Instalar / atualizar Anim-Tester** se quiser instalar antes de abrir o jogo.
+7. Clique em **Iniciar SM64CoopDX**. O launcher também instala/atualiza o Anim-Tester automaticamente antes de abrir o jogo, sem alterar os outros mods.
+8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** na lista. Ao entrar na partida, o mod aguarda a sincronização da área e avisa no chat quando estiver pronto.
+9. Use `/anim-test` para iniciar manualmente o teste, ou `Z + D-pad Down`.
 ## Controles do Anim-Tester
 
 - D-pad esquerda/direita: mudar animação ou quadro.
