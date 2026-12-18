@@ -13,6 +13,9 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 - Script completo do Anim-Tester fornecido pelo usuário em `mods/anim-tester/main.lua`.
 - Gate de sincronização: comando, controles e HUD do Anim-Tester ficam indisponíveis até o jogador local estar conectado e a área atual estar sincronizada.
 - Votação de autorização no chat público: 75% de aprovação, prazo de 30 segundos, um voto por jogador e expiração quando a composição da sala muda.
+- Monitoramento do processo `sm64coopdx.exe` e botão para focar a janela do jogo.
+- Simulador local de 100% de aprovação para testar a interface do Launcher, sem enviar votos.
+- Comando de teste solo `/anim-test-simulate-approval`, bloqueado quando há mais de um jogador conectado.
 - Build self-contained Windows x64 pelo GitHub Actions.
 
 ## Como executar
@@ -28,6 +31,9 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 9. Use `/anim-test` ou `Z + D-pad Down` para iniciar a solicitação de autorização.
 10. O mod mostra uma linha pronta. Envie essa linha manualmente no chat público; os demais jogadores respondem com `!ANIMYES código` ou `!ANIMNO código`.
 11. O teste só é liberado quando pelo menos 75% dos jogadores conectados aprovam. Depois da aprovação, use `/anim-test` novamente para abrir o menu.
+12. Para teste sem outros participantes, o Launcher pode copiar `/anim-test-simulate-approval`. Cole o comando no chat apenas em uma sala sincronizada com exatamente um jogador conectado. O comando é recusado em salas com mais jogadores.
+
+O painel de simulação do Launcher testa apenas o cálculo visual de aprovação no próprio EXE; ele não altera a autorização no jogo e não envia votos. O comando de teste solo no Lua só funciona quando há exatamente um jogador conectado. Em multiplayer, todos os votos continuam sendo reais.
 
 A votação funciona com jogadores que usam o SM64CoopDX normal: eles não precisam instalar o Anim-Tester nem um EXE editado, pois votam com mensagens comuns do chat. O jogo não oferece uma API Lua para o launcher injetar mensagens globais automaticamente; por isso, o solicitante precisa publicar a linha exibida pelo mod. Consulte [docs/anim-tester-approval-vote.md](docs/anim-tester-approval-vote.md) para as regras completas.
 ## Controles do Anim-Tester
@@ -66,11 +72,16 @@ O workflow executa em cada push para `main`, Pull Request ou acionamento manual.
 
 Ao criar uma tag `v*`, o workflow também publica um Release com o ZIP do launcher.
 
+## Integração e limites técnicos
+
+O Launcher monitora o processo do jogo e consegue focar sua janela. O botão de simulação é deliberadamente local; ele não afirma que os outros jogadores aceitaram. O cliente oficial não expõe ao Lua padrão um canal documentado de IPC para um EXE externo. No código-fonte do SM64CoopDX, as bibliotecas Lua `io`, `os`, `package` e `debug` só são carregadas quando `DEVELOPMENT` e `LUA_UNSAFE` estão definidos; o ModFS é um armazenamento sandboxed por mod, não um canal de comandos em tempo real. Uma integração EXE↔jogo realmente direta exigiria uma extensão nativa mantida no próprio cliente. Esta versão não injeta código, modifica memória do processo, falsifica votos nem ignora regras do servidor. Consulte [docs/controller-and-test-mode.md](docs/controller-and-test-mode.md).
+
 ## Estrutura
 
 ```text
 .github/workflows/build-windows.yml
 docs/anim-tester-match-gate.lua
+docs/controller-and-test-mode.md
 mods/anim-tester/main.lua
 src/AnimTesterLauncher/
   AnimTesterLauncher.csproj
@@ -81,12 +92,15 @@ src/AnimTesterLauncher/
     GameLauncher.cs
     ModInstaller.cs
     Sm64CoopDxPaths.cs
+    GameProcessMonitor.cs
 AnimTesterLauncher.sln
 ```
 
 ## Referências técnicas
 
 - [Lua hooks do SM64CoopDX](https://github.com/coop-deluxe/sm64coopdx/blob/main/docs/lua/guides/hooks.md)
+- [Guia oficial do ModFS](https://github.com/coop-deluxe/sm64coopdx/blob/main/docs/lua/guides/modfs.md)
+- [Inicialização do ambiente Lua no SM64CoopDX](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/lua/smlua.c)
 - [Estrutura NetworkPlayer](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/network/network_player.h)
 - [Resolução do diretório de usuário no Windows](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/platform.c)
 

@@ -17,19 +17,28 @@ internal sealed class LauncherSettings
 
 public sealed class MainForm : Form
 {
+    private const string SoloSimulationCommand = "/anim-test-simulate-approval";
+
     private readonly TextBox _gameFolderText = new();
     private readonly TextBox _userDataFolderText = new();
     private readonly Label _statusLabel = new();
+    private readonly Label _gameProcessLabel = new();
+    private readonly Label _simulationStatusLabel = new();
     private readonly Button _installButton = new();
     private readonly Button _launchButton = new();
+    private readonly Button _focusGameButton = new();
+    private readonly Button _simulateApprovalButton = new();
+    private readonly Button _copySimulationCommandButton = new();
+    private readonly NumericUpDown _simulationPlayerCount = new();
     private readonly string _settingsFile;
+    private readonly System.Windows.Forms.Timer _statusTimer = new();
 
     public MainForm()
     {
-        Text = "Anim-Tester Launcher";
+        Text = "SM64CoopDX Controller";
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(780, 490);
-        Size = new Size(850, 510);
+        MinimumSize = new Size(860, 660);
+        Size = new Size(960, 730);
         Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
         BackColor = Color.FromArgb(245, 247, 250);
 
@@ -41,6 +50,12 @@ public sealed class MainForm : Form
         BuildInterface();
         LoadSettings();
         RefreshStatus();
+        RefreshGameProcessStatus();
+
+        _statusTimer.Interval = 1000;
+        _statusTimer.Tick += (_, _) => RefreshGameProcessStatus();
+        _statusTimer.Start();
+        FormClosed += (_, _) => _statusTimer.Stop();
     }
 
     private void BuildInterface()
@@ -49,20 +64,22 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 5,
-            Padding = new Padding(22),
+            RowCount = 7,
+            Padding = new Padding(20),
             BackColor = BackColor
         };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 94));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 94));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
         var heading = new Panel { Dock = DockStyle.Fill };
         var title = new Label
         {
-            Text = "Anim-Tester Launcher",
+            Text = "SM64CoopDX Controller",
             Font = new Font("Segoe UI Semibold", 18F, FontStyle.Bold),
             AutoSize = true,
             Location = new Point(0, 0),
@@ -70,9 +87,9 @@ public sealed class MainForm : Form
         };
         var subtitle = new Label
         {
-            Text = "Inicia o SM64CoopDX original e gerencia somente a pasta do Anim-Tester.",
+            Text = "Launcher extensível: instalação do Anim-Tester, monitoramento do jogo e ferramentas de teste.",
             AutoSize = true,
-            Location = new Point(2, 38),
+            Location = new Point(2, 36),
             ForeColor = Color.FromArgb(90, 99, 112)
         };
         heading.Controls.Add(title);
@@ -89,6 +106,9 @@ public sealed class MainForm : Form
             _userDataFolderText,
             BrowseUserDataFolder), 0, 2);
 
+        root.Controls.Add(BuildGameProcessPanel(), 0, 3);
+        root.Controls.Add(BuildSimulationPanel(), 0, 4);
+
         _statusLabel.Dock = DockStyle.Fill;
         _statusLabel.AutoSize = false;
         _statusLabel.Padding = new Padding(12);
@@ -96,7 +116,7 @@ public sealed class MainForm : Form
         _statusLabel.ForeColor = Color.FromArgb(55, 64, 78);
         _statusLabel.BorderStyle = BorderStyle.FixedSingle;
         _statusLabel.TextAlign = ContentAlignment.MiddleLeft;
-        root.Controls.Add(_statusLabel, 0, 3);
+        root.Controls.Add(_statusLabel, 0, 5);
 
         var actions = new FlowLayoutPanel
         {
@@ -140,9 +160,102 @@ public sealed class MainForm : Form
         actions.Controls.Add(_installButton);
         actions.Controls.Add(openDataButton);
         actions.Controls.Add(openGameButton);
-        root.Controls.Add(actions, 0, 4);
+        root.Controls.Add(actions, 0, 6);
 
         Controls.Add(root);
+    }
+
+    private Control BuildGameProcessPanel()
+    {
+        var group = new GroupBox
+        {
+            Text = "3. Estado do SM64CoopDX",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.FromArgb(50, 59, 74),
+            Padding = new Padding(10, 6, 10, 6)
+        };
+
+        _gameProcessLabel.AutoSize = false;
+        _gameProcessLabel.Location = new Point(12, 25);
+        _gameProcessLabel.Size = new Size(650, 25);
+        _gameProcessLabel.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+        _gameProcessLabel.ForeColor = Color.FromArgb(55, 64, 78);
+
+        _focusGameButton.Text = "Focar jogo";
+        _focusGameButton.Size = new Size(115, 28);
+        _focusGameButton.Location = new Point(680, 23);
+        _focusGameButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _focusGameButton.Enabled = false;
+        _focusGameButton.Click += (_, _) => FocusGame();
+
+        group.Controls.Add(_gameProcessLabel);
+        group.Controls.Add(_focusGameButton);
+        group.Resize += (_, _) =>
+        {
+            _gameProcessLabel.Width = Math.Max(250, group.ClientSize.Width - 155);
+            _focusGameButton.Left = group.ClientSize.Width - _focusGameButton.Width - 12;
+        };
+        return group;
+    }
+
+    private Control BuildSimulationPanel()
+    {
+        var group = new GroupBox
+        {
+            Text = "4. Simulação de aprovação (somente teste local)",
+            Dock = DockStyle.Fill,
+            ForeColor = Color.FromArgb(50, 59, 74),
+            Padding = new Padding(10, 6, 10, 6)
+        };
+
+        var controls = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 40,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(4, 3, 0, 0)
+        };
+
+        var playersLabel = new Label
+        {
+            Text = "Jogadores simulados:",
+            AutoSize = true,
+            Margin = new Padding(0, 7, 4, 0),
+            ForeColor = Color.FromArgb(55, 64, 78)
+        };
+
+        _simulationPlayerCount.Minimum = 1;
+        _simulationPlayerCount.Maximum = 16;
+        _simulationPlayerCount.Value = 1;
+        _simulationPlayerCount.Width = 55;
+        _simulationPlayerCount.Margin = new Padding(0, 2, 10, 0);
+
+        _simulateApprovalButton.Text = "Simular 100% no Launcher";
+        _simulateApprovalButton.Width = 190;
+        _simulateApprovalButton.Height = 30;
+        _simulateApprovalButton.Margin = new Padding(0, 0, 8, 0);
+        _simulateApprovalButton.Click += (_, _) => SimulateApprovalLocally();
+
+        _copySimulationCommandButton.Text = "Copiar comando para teste solo";
+        _copySimulationCommandButton.Width = 220;
+        _copySimulationCommandButton.Height = 30;
+        _copySimulationCommandButton.Margin = new Padding(0, 0, 8, 0);
+        _copySimulationCommandButton.Click += (_, _) => CopySoloSimulationCommand();
+
+        controls.Controls.Add(playersLabel);
+        controls.Controls.Add(_simulationPlayerCount);
+        controls.Controls.Add(_simulateApprovalButton);
+        controls.Controls.Add(_copySimulationCommandButton);
+
+        _simulationStatusLabel.Dock = DockStyle.Fill;
+        _simulationStatusLabel.Padding = new Padding(5, 4, 5, 0);
+        _simulationStatusLabel.ForeColor = Color.FromArgb(90, 99, 112);
+        _simulationStatusLabel.Text = "Nenhuma simulação executada. A simulação do Launcher não envia votos nem altera o estado do jogo.";
+
+        group.Controls.Add(_simulationStatusLabel);
+        group.Controls.Add(controls);
+        return group;
     }
 
     private Control BuildPathGroup(string title, TextBox textBox, Action browseAction)
@@ -152,11 +265,11 @@ public sealed class MainForm : Form
             Text = title,
             Dock = DockStyle.Fill,
             ForeColor = Color.FromArgb(50, 59, 74),
-            Padding = new Padding(10, 8, 10, 8)
+            Padding = new Padding(10, 6, 10, 6)
         };
 
         textBox.ReadOnly = true;
-        textBox.Location = new Point(12, 28);
+        textBox.Location = new Point(12, 25);
         textBox.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
         textBox.Width = 650;
         textBox.Height = 26;
@@ -169,7 +282,7 @@ public sealed class MainForm : Form
             Height = 28,
             Anchor = AnchorStyles.Top | AnchorStyles.Right
         };
-        browse.Location = new Point(670, 27);
+        browse.Location = new Point(670, 23);
         browse.Click += (_, _) => browseAction();
 
         group.Controls.Add(textBox);
@@ -257,8 +370,6 @@ public sealed class MainForm : Form
 
             SaveSettings();
 
-            // Install/update the bundled mod in the game's native user mods folder.
-            // Other mods are left untouched; the player still enables this mod in-game.
             bool installedNow = false;
             if (ModInstaller.IsBundledModReady())
             {
@@ -266,13 +377,14 @@ public sealed class MainForm : Form
                 installedNow = true;
             }
 
-            Process process = GameLauncher.StartOriginalGame(executable);
+            using Process process = GameLauncher.StartOriginalGame(executable);
             string modStatus = installedNow
                 ? "Anim-Tester instalado/atualizado. Ative-o em Mods & Gamemodes."
                 : ModInstaller.IsInstalled(userDataFolder)
                     ? "Anim-Tester já está instalado. Ative-o em Mods & Gamemodes."
                     : "Anim-Tester não foi encontrado; use Instalar / atualizar Anim-Tester.";
-            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\n{modStatus}\r\nApós entrar e sincronizar, use /anim-test para abrir o teste.";
+            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\n{modStatus}\r\nApós entrar e sincronizar, use /anim-test.";
+            RefreshGameProcessStatus();
         }
         catch (Exception ex)
         {
@@ -302,6 +414,57 @@ public sealed class MainForm : Form
         {
             MessageBox.Show(this, ex.Message, "Falha ao instalar o mod", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void FocusGame()
+    {
+        if (GameProcessMonitor.TryFocus(out string message))
+        {
+            _gameProcessLabel.Text = message;
+        }
+        else
+        {
+            MessageBox.Show(this, message, "Não foi possível focar o jogo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            RefreshGameProcessStatus();
+        }
+    }
+
+    private void SimulateApprovalLocally()
+    {
+        int total = (int)_simulationPlayerCount.Value;
+        int required = (int)Math.Ceiling(total * 0.75);
+        _simulationStatusLabel.Text =
+            $"Simulação concluída no Launcher: {total}/{total} aprovações (mínimo necessário: {required}/{total}).\r\n" +
+            "Isto testa apenas a interface do Launcher: não envia votos, não injeta código e não libera o menu dentro do jogo.";
+    }
+
+    private void CopySoloSimulationCommand()
+    {
+        try
+        {
+            Clipboard.SetText(SoloSimulationCommand);
+            bool focused = GameProcessMonitor.TryFocus(out string focusMessage);
+            string extra = focused
+                ? "\r\nA janela do SM64CoopDX foi focada; cole o comando no chat do jogo."
+                : "\r\n" + focusMessage + " Abra o jogo e cole o comando no chat.";
+
+            MessageBox.Show(this,
+                "Comando copiado:\r\n" + SoloSimulationCommand + extra +
+                "\r\n\r\nNo Lua, ele só simula aprovação em uma sala sincronizada com exatamente um jogador. Em salas com outras pessoas, a votação real de 75% continua obrigatória.",
+                "Comando de teste solo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Não foi possível copiar o comando.\n{ex.Message}",
+                "Falha ao copiar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void RefreshGameProcessStatus()
+    {
+        string status = GameProcessMonitor.GetStatusText(out bool isRunning);
+        _gameProcessLabel.Text = status;
+        _focusGameButton.Enabled = isRunning;
     }
 
     private void RefreshStatus()
@@ -335,18 +498,18 @@ public sealed class MainForm : Form
 
         if (installedMod)
         {
-            lines.Add("Anim-Tester: já existe em mods\\anim-tester na pasta selecionada.");
+            lines.Add("Anim-Tester: instalado em mods\\anim-tester na pasta selecionada.");
         }
         else if (bundledMod)
         {
-            lines.Add("Anim-Tester: pronto para instalar a partir do pacote do launcher.");
+            lines.Add("Anim-Tester: pronto para instalar a partir do pacote do Launcher.");
         }
         else
         {
-            lines.Add("Anim-Tester: o main.lua original ainda não está incluído em mods\\anim-tester; a instalação ficará desabilitada.");
+            lines.Add("Anim-Tester: main.lua não encontrado no pacote do Launcher.");
         }
 
-        lines.Add("O launcher não altera o EXE original nem tenta esconder mods do servidor.");
+        lines.Add("O Launcher monitora e pode focar o processo; não altera a memória do jogo.");
         _statusLabel.Text = string.Join(Environment.NewLine, lines);
     }
 

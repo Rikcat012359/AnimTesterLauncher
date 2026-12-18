@@ -770,3 +770,36 @@ hook_event(HOOK_ON_HUD_RENDER, function()
 end)
 
 hook_chat_command("anim-test", "- enable animation testing", enter_anim_test)
+local function anim_tester_simulate_single_player_approval(msg)
+    if not anim_tester_match_is_ready() then
+        djui_chat_message_create("Anim-Tester test approval requires a synchronized room.")
+        return true
+    end
+
+    if animTesterVoteActive then
+        djui_chat_message_create("Finish or wait for the active Anim-Tester vote before using the test command.")
+        return true
+    end
+
+    local roster = anim_tester_connected_roster()
+    local total = anim_tester_roster_size(roster)
+    local localPlayer = gNetworkPlayers[0]
+
+    if total ~= 1 or localPlayer == nil or localPlayer.connected ~= true
+        or not roster[localPlayer.globalIndex] then
+        djui_chat_message_create("TEST ONLY: simulated approval is disabled when more than one player is connected.")
+        djui_chat_message_create("Use the normal public 75% approval vote in multiplayer rooms.")
+        return true
+    end
+
+    animTesterApprovalGranted = true
+    animTesterApprovalRosterKey = anim_tester_roster_key(roster)
+    djui_chat_message_create("TEST ONLY: 100% approval simulated for this one-player room. No votes were sent.")
+    djui_chat_message_create("Use /anim-test to open the animation menu.")
+    return true
+end
+
+hook_chat_command("anim-test-simulate-approval",
+    "TEST ONLY: simulate approval in a one-player synchronized room",
+    anim_tester_simulate_single_player_approval)
+
