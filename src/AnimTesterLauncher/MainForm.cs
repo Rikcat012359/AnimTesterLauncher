@@ -413,7 +413,7 @@ public sealed class MainForm : Form
         }
         finally
         {
-            _installButton.Enabled = true;
+            RefreshStatus();
         }
     }
 
