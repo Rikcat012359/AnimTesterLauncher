@@ -256,8 +256,23 @@ public sealed class MainForm : Form
             }
 
             SaveSettings();
+
+            // Install/update the bundled mod in the game's native user mods folder.
+            // Other mods are left untouched; the player still enables this mod in-game.
+            bool installedNow = false;
+            if (ModInstaller.IsBundledModReady())
+            {
+                ModInstaller.InstallOrUpdate(userDataFolder);
+                installedNow = true;
+            }
+
             Process process = GameLauncher.StartOriginalGame(executable);
-            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\nO jogo original permanece responsável por todos os menus, rede e funções.";
+            string modStatus = installedNow
+                ? "Anim-Tester instalado/atualizado. Ative-o em Mods & Gamemodes."
+                : ModInstaller.IsInstalled(userDataFolder)
+                    ? "Anim-Tester já está instalado. Ative-o em Mods & Gamemodes."
+                    : "Anim-Tester não foi encontrado; use Instalar / atualizar Anim-Tester.";
+            _statusLabel.Text = $"SM64CoopDX iniciado.\\r\\nExecutável: {executable}\\r\\nProcesso: {process.Id}\\r\\n{modStatus}\\r\\nApós entrar e sincronizar, use /anim-test para abrir o teste.";
         }
         catch (Exception ex)
         {
