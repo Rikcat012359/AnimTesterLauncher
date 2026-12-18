@@ -272,7 +272,7 @@ public sealed class MainForm : Form
                 : ModInstaller.IsInstalled(userDataFolder)
                     ? "Anim-Tester já está instalado. Ative-o em Mods & Gamemodes."
                     : "Anim-Tester não foi encontrado; use Instalar / atualizar Anim-Tester.";
-            _statusLabel.Text = $"SM64CoopDX iniciado.\\r\\nExecutável: {executable}\\r\\nProcesso: {process.Id}\\r\\n{modStatus}\\r\\nApós entrar e sincronizar, use /anim-test para abrir o teste.";
+            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\n{modStatus}\r\nApós entrar e sincronizar, use /anim-test para abrir o teste.";
         }
         catch (Exception ex)
         {
