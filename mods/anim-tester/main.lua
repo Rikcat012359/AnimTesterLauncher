@@ -315,7 +315,9 @@ end
 
 local VEC3F_ZERO = { x = 0, y = 0, z = 0 }
 
-ACT_ANIM_TEST = allocate_mario_action(ACT_GROUP_CUTSCENE | ACT_FLAG_STATIONARY | ACT_FLAG_INTANGIBLE)
+-- The tester now uses the game's existing ACT_IDLE action.
+-- No custom Mario action is allocated or registered.
+local animTestActive = false
 
 local function enter_anim_test(id)
     if not anim_tester_is_ready() then
@@ -338,7 +340,8 @@ local function enter_anim_test(id)
     syncTable.testAnimHeight = 0
     syncTable.testAnimHand = MARIO_HAND_FISTS
     syncTable.testAnimEye = MARIO_EYES_OPEN
-    set_mario_action(gMarioStates[0], ACT_ANIM_TEST, 0)
+    set_mario_action(gMarioStates[0], ACT_IDLE, 0)
+    animTestActive = true
 
     play_sound(SOUND_MENU_MESSAGE_APPEAR, VEC3F_ZERO)
 
@@ -350,13 +353,14 @@ local function before_mario_update(m)
     if m.playerIndex ~= 0 then return end
 
     if not anim_tester_is_ready() then
-        if m.action == ACT_ANIM_TEST then
+        if animTestActive then
+            animTestActive = false
             set_mario_action(m, ACT_IDLE, 0)
         end
         return
     end
 
-    if m.action ~= ACT_ANIM_TEST then
+    if not animTestActive then
         if m.controller.buttonDown & (D_JPAD | Z_TRIG) == (D_JPAD | Z_TRIG) then
             enter_anim_test()
         end
@@ -369,6 +373,7 @@ local function before_mario_update(m)
 
     if buttonPressed & START_BUTTON ~= 0 then
         m.controller.buttonPressed = 0
+        animTestActive = false
         return set_mario_action(m, ACT_IDLE, 0)
     end
     if buttonPressed & B_BUTTON ~= 0 then
@@ -426,43 +431,55 @@ end
 
 hook_event(HOOK_BEFORE_MARIO_UPDATE, before_mario_update)
 
----@param m MarioState
-local function act_anim_test(m)
+-- While testing, keep Mario on the stock idle action and prevent gameplay
+-- actions from replacing it. This is a local visual/test state, not a new action.
+hook_event(HOOK_BEFORE_SET_MARIO_ACTION, function(m, incomingAction)
+    if m.playerIndex == 0 and animTestActive then
+        return 1
+    end
+end)
+
+-- HOOK_MARIO_UPDATE runs after the normal action update, so the selected
+-- animation is applied without registering a custom Mario action.
+hook_event(HOOK_MARIO_UPDATE, function(m)
+    if m.playerIndex ~= 0 or not animTestActive then return end
     if not anim_tester_is_ready() then
-        set_mario_action(m, ACT_IDLE, 0)
+        animTestActive = false
         return
     end
 
-    local syncTable = gPlayerSyncTable[m.playerIndex]
+    local syncTable = gPlayerSyncTable[0]
+    local animInfo = m.marioObj.header.gfx.animInfo
 
     mario_set_forward_vel(m, 0)
+    m.vel.x = 0
+    m.vel.y = 0
+    m.vel.z = 0
+
     if m.controller.stickMag > 0.5 then
         m.faceAngle.y = m.intendedYaw
     end
     if m.controller.buttonPressed & A_BUTTON ~= 0 then
-        set_anim_to_frame(m, m.marioObj.header.gfx.animInfo.curAnim.startFrame)
+        set_anim_to_frame(m, animInfo.curAnim.startFrame)
         syncTable.testAnimFrame = math.min(syncTable.testAnimFrame, 0)
     end
+
     m.marioObj.header.gfx.angle.y = m.faceAngle.y
     m.marioObj.header.gfx.angle.x = 0
     m.marioObj.header.gfx.angle.z = 0
     m.marioObj.header.gfx.pos.y = m.pos.y + syncTable.testAnimHeight
-
     m.marioBodyState.eyeState = syncTable.testAnimEye
     m.marioBodyState.handState = syncTable.testAnimHand
 
     set_character_animation(m, syncTable.testAnim)
-
     if syncTable.testAnimFrame >= 0 then
         set_anim_to_frame(m, syncTable.testAnimFrame)
     end
-end
-
-hook_mario_action(ACT_ANIM_TEST, act_anim_test)
+end)
 
 hook_event(HOOK_ON_HUD_RENDER, function()
     if not anim_tester_is_ready() then return end
-    if gMarioStates[0].action ~= ACT_ANIM_TEST then return end
+    if not animTestActive then return end
 
     djui_hud_set_resolution(RESOLUTION_DJUI)
     djui_hud_set_font(FONT_ALIASED)
