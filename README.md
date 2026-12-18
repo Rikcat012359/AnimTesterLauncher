@@ -12,6 +12,7 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 - Instalação/atualização somente de `mods/anim-tester`, preservando os outros mods.
 - Script completo do Anim-Tester fornecido pelo usuário em `mods/anim-tester/main.lua`.
 - Gate de sincronização: comando, controles e HUD do Anim-Tester ficam indisponíveis até o jogador local estar conectado e a área atual estar sincronizada.
+- Votação de autorização no chat público: 75% de aprovação, prazo de 30 segundos, um voto por jogador e expiração quando a composição da sala muda.
 - Build self-contained Windows x64 pelo GitHub Actions.
 
 ## Como executar
@@ -23,8 +24,12 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 5. Confirme a pasta AppData que o jogo realmente utiliza.
 6. Clique em **Instalar / atualizar Anim-Tester** se quiser instalar antes de abrir o jogo.
 7. Clique em **Iniciar SM64CoopDX**. O launcher também instala/atualiza o Anim-Tester automaticamente antes de abrir o jogo, sem alterar os outros mods.
-8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** na lista. Ao entrar na partida, o mod aguarda a sincronização da área e avisa no chat quando estiver pronto.
-9. Use `/anim-test` para iniciar manualmente o teste, ou `Z + D-pad Down`.
+8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** na lista. Ao entrar na partida, o mod aguarda a sincronização da área.
+9. Use `/anim-test` ou `Z + D-pad Down` para iniciar a solicitação de autorização.
+10. O mod mostra uma linha pronta. Envie essa linha manualmente no chat público; os demais jogadores respondem com `!ANIMYES código` ou `!ANIMNO código`.
+11. O teste só é liberado quando pelo menos 75% dos jogadores conectados aprovam. Depois da aprovação, use `/anim-test` novamente para abrir o menu.
+
+A votação funciona com jogadores que usam o SM64CoopDX normal: eles não precisam instalar o Anim-Tester nem um EXE editado, pois votam com mensagens comuns do chat. O jogo não oferece uma API Lua para o launcher injetar mensagens globais automaticamente; por isso, o solicitante precisa publicar a linha exibida pelo mod. Consulte [docs/anim-tester-approval-vote.md](docs/anim-tester-approval-vote.md) para as regras completas.
 ## Controles do Anim-Tester
 
 - D-pad esquerda/direita: mudar animação ou quadro.
