@@ -587,7 +587,7 @@ internal sealed class MemoryInspectorForm : Form
             {
                 case 0:
                     if (byte.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out byte b))
-                    { bytes = BitConverter.GetBytes(b); return true; }
+                    { bytes = new byte[] { b }; return true; }
                     break;
                 case 1:
                     if (ushort.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort s))
