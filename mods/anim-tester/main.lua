@@ -6,6 +6,18 @@
 -- completed synchronization of the current level and area.
 local init = false
 local animTesterMatchReady = false
+local animTesterApprovalGranted = false
+local animTesterApprovalRosterKey = nil
+
+local animTesterVoteActive = false
+local animTesterVoteCode = nil
+local animTesterVoteFrames = 0
+local animTesterVoteRoster = {}
+local animTesterVoteRosterKey = nil
+local animTesterVoteAnswers = {}
+local animTesterVoteRequired = 0
+
+local ANIM_TESTER_VOTE_DURATION_FRAMES = 30 * 30
 
 local function anim_tester_current_area_is_ready()
     local np = gNetworkPlayers and gNetworkPlayers[0]
@@ -15,8 +27,220 @@ local function anim_tester_current_area_is_ready()
         and np.currAreaSyncValid == true
 end
 
-local function anim_tester_is_ready()
+local function anim_tester_match_is_ready()
     return animTesterMatchReady and anim_tester_current_area_is_ready()
+end
+
+local function anim_tester_is_ready()
+    return anim_tester_match_is_ready() and animTesterApprovalGranted
+end
+
+local function anim_tester_connected_roster()
+    local roster = {}
+    for i = 0, MAX_PLAYERS - 1 do
+        local np = gNetworkPlayers[i]
+        if np ~= nil and np.connected == true
+            and np.globalIndex ~= nil and np.globalIndex ~= 255 then
+            roster[np.globalIndex] = true
+        end
+    end
+    return roster
+end
+
+local function anim_tester_roster_key(roster)
+    local ids = {}
+    for globalIndex in pairs(roster) do
+        ids[#ids + 1] = globalIndex
+    end
+    table.sort(ids)
+
+    local parts = {}
+    for i = 1, #ids do
+        parts[i] = tostring(ids[i])
+    end
+    return table.concat(parts, ",")
+end
+
+local function anim_tester_roster_size(roster)
+    local count = 0
+    for _ in pairs(roster) do
+        count = count + 1
+    end
+    return count
+end
+
+local function anim_tester_count_yes_votes()
+    local count = 0
+    for globalIndex in pairs(animTesterVoteRoster) do
+        if animTesterVoteAnswers[globalIndex] == true then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+local function anim_tester_finish_vote(approved, rosterKey)
+    local yesCount = anim_tester_count_yes_votes()
+    local total = anim_tester_roster_size(animTesterVoteRoster)
+
+    animTesterVoteActive = false
+    animTesterVoteCode = nil
+    animTesterVoteFrames = 0
+    animTesterVoteRoster = {}
+    animTesterVoteRosterKey = nil
+    animTesterVoteAnswers = {}
+    animTesterVoteRequired = 0
+
+    if approved then
+        animTesterApprovalGranted = true
+        animTesterApprovalRosterKey = rosterKey
+        djui_chat_message_create("Anim-Tester approval granted (" ..
+            tostring(yesCount) .. "/" .. tostring(total) .. ").")
+        djui_chat_message_create("Use /anim-test again to open the animation menu.")
+    else
+        animTesterApprovalGranted = false
+        animTesterApprovalRosterKey = nil
+        djui_chat_message_create("Anim-Tester approval not reached. The test menu remains locked.")
+    end
+end
+
+local function anim_tester_start_approval_vote()
+    if not anim_tester_match_is_ready() then
+        djui_chat_message_create("Anim-Tester can request approval after the room is synchronized.")
+        return false
+    end
+
+    if animTesterApprovalGranted then
+        return true
+    end
+
+    if animTesterVoteActive then
+        djui_chat_message_create("An Anim-Tester approval vote is already active.")
+        return false
+    end
+
+    local localPlayer = gNetworkPlayers[0]
+    if localPlayer == nil or localPlayer.connected ~= true then
+        djui_chat_message_create("Anim-Tester approval requires an active online room.")
+        return false
+    end
+
+    local roster = anim_tester_connected_roster()
+    local total = anim_tester_roster_size(roster)
+    local localGlobalIndex = localPlayer.globalIndex
+    if total == 0 or localGlobalIndex == nil or not roster[localGlobalIndex] then
+        djui_chat_message_create("Could not identify the current room players. Try again.")
+        return false
+    end
+
+    local code = tostring(math.random(100000, 999999))
+    local required = math.ceil(total * 0.75)
+
+    animTesterVoteActive = true
+    animTesterVoteCode = code
+    animTesterVoteFrames = 0
+    animTesterVoteRoster = roster
+    animTesterVoteRosterKey = anim_tester_roster_key(roster)
+    animTesterVoteAnswers = { [localGlobalIndex] = true }
+    animTesterVoteRequired = required
+
+    local invitation = "!ANIMTEST " .. code ..
+        " | Local animation menu. Vote: !ANIMYES " .. code ..
+        " or !ANIMNO " .. code
+
+    djui_chat_message_create("Anim-Tester needs " .. tostring(required) ..
+        "/" .. tostring(total) .. " approvals (75%).")
+    djui_chat_message_create("Send this line in the PUBLIC chat:")
+    djui_chat_message_create(invitation)
+    djui_chat_message_create("Players vote in chat: !ANIMYES " .. code ..
+        " or !ANIMNO " .. code .. " (30 seconds).")
+
+    if required <= 1 then
+        anim_tester_finish_vote(true, animTesterVoteRosterKey)
+    end
+
+    return true
+end
+
+local function anim_tester_handle_chat_vote(messageSender, messageSent)
+    if not animTesterVoteActive or type(messageSent) ~= "string" then
+        return
+    end
+
+    if messageSender == nil or messageSender.playerIndex == nil then
+        return
+    end
+
+    local sender = gNetworkPlayers[messageSender.playerIndex]
+    local localPlayer = gNetworkPlayers[0]
+    if sender == nil or sender.connected ~= true or localPlayer == nil then
+        return
+    end
+
+    local senderGlobalIndex = sender.globalIndex
+    if senderGlobalIndex == nil
+        or senderGlobalIndex == localPlayer.globalIndex
+        or not animTesterVoteRoster[senderGlobalIndex] then
+        return
+    end
+
+    local normalized = string.upper(messageSent)
+    local yesCode = string.match(normalized, "^!ANIMYES%s+(%d+)%s*$")
+    local noCode = string.match(normalized, "^!ANIMNO%s+(%d+)%s*$")
+    local vote = nil
+
+    if yesCode == animTesterVoteCode then
+        vote = true
+    elseif noCode == animTesterVoteCode then
+        vote = false
+    else
+        return
+    end
+
+    -- One vote per network player for this ballot.
+    if animTesterVoteAnswers[senderGlobalIndex] ~= nil then
+        return
+    end
+
+    animTesterVoteAnswers[senderGlobalIndex] = vote
+    local yesCount = anim_tester_count_yes_votes()
+    djui_chat_message_create("Anim-Tester vote recorded: " ..
+        tostring(yesCount) .. "/" .. tostring(animTesterVoteRequired) .. " approvals.")
+
+    if yesCount >= animTesterVoteRequired then
+        anim_tester_finish_vote(true, animTesterVoteRosterKey)
+    end
+end
+
+hook_event(HOOK_ON_CHAT_MESSAGE, anim_tester_handle_chat_vote)
+
+local function anim_tester_update_approval()
+    local currentRosterKey = anim_tester_roster_key(anim_tester_connected_roster())
+
+    if animTesterVoteActive then
+        if currentRosterKey ~= animTesterVoteRosterKey then
+            animTesterVoteActive = false
+            animTesterVoteCode = nil
+            animTesterVoteFrames = 0
+            animTesterVoteRoster = {}
+            animTesterVoteRosterKey = nil
+            animTesterVoteAnswers = {}
+            animTesterVoteRequired = 0
+            djui_chat_message_create("Anim-Tester vote cancelled because the room players changed. Start a new vote.")
+            return
+        end
+
+        animTesterVoteFrames = animTesterVoteFrames + 1
+        if animTesterVoteFrames >= ANIM_TESTER_VOTE_DURATION_FRAMES then
+            anim_tester_finish_vote(false, nil)
+        end
+    elseif animTesterApprovalGranted
+        and animTesterApprovalRosterKey ~= nil
+        and currentRosterKey ~= animTesterApprovalRosterKey then
+        animTesterApprovalGranted = false
+        animTesterApprovalRosterKey = nil
+        djui_chat_message_create("Anim-Tester approval expired because the room players changed. Request approval again.")
+    end
 end
 
 local function anim_tester_enable_after_sync()
@@ -36,7 +260,7 @@ local function anim_tester_enable_after_sync()
 
     if init then return end
 
-    djui_chat_message_create("Anim Tester is enabled. Use either \\#ffff50\\/anim-test\\#ffffff\\ or \\#ffa0f0\\[Z] + [DPAD DOWN]\\#ffffff\\ to enter the test state.")
+    djui_chat_message_create("Anim-Tester synchronized. Use /anim-test or Z + D-pad Down to request 75% room approval.")
     init = true
 end
 
@@ -59,6 +283,7 @@ hook_event(HOOK_UPDATE, function()
     if not anim_tester_current_area_is_ready() then
         animTesterMatchReady = false
     end
+    anim_tester_update_approval()
 end)
 
 local ANIM_NAMES = {
@@ -320,8 +545,13 @@ local VEC3F_ZERO = { x = 0, y = 0, z = 0 }
 local animTestActive = false
 
 local function enter_anim_test(id)
-    if not anim_tester_is_ready() then
-        djui_chat_message_create("Anim Tester is available after you enter a synchronized match.")
+    if not anim_tester_match_is_ready() then
+        djui_chat_message_create("Anim-Tester is available after you enter a synchronized match.")
+        return false
+    end
+
+    if not animTesterApprovalGranted then
+        anim_tester_start_approval_vote()
         return false
     end
 
@@ -352,10 +582,18 @@ end
 local function before_mario_update(m)
     if m.playerIndex ~= 0 then return end
 
-    if not anim_tester_is_ready() then
+    if not anim_tester_match_is_ready() then
         if animTestActive then
             animTestActive = false
             set_mario_action(m, ACT_IDLE, 0)
+        end
+        return
+    end
+
+    if not animTesterApprovalGranted then
+        if not animTesterVoteActive
+            and m.controller.buttonDown & (D_JPAD | Z_TRIG) == (D_JPAD | Z_TRIG) then
+            enter_anim_test()
         end
         return
     end
