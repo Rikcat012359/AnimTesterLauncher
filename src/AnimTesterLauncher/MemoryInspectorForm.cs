@@ -445,7 +445,7 @@ internal sealed class MemoryInspectorForm : Form
         });
         header.Controls.Add(new Label
         {
-            Text = "Fonte: gMarioStates[0] pelo mod auxiliar local • somente leitura • atualização aproximada de 4 Hz",
+            Text = "Fonte: gMarioStates[0] pelo mod auxiliar local • somente leitura • amostra a cada 15 quadros",
             AutoSize = true,
             Location = new Point(4, 27),
             ForeColor = Color.FromArgb(151, 177, 158)
@@ -501,7 +501,7 @@ internal sealed class MemoryInspectorForm : Form
             ("capTimer", "Cap timer"),
             ("invincibilityTimer", "Invincibility timer")));
 
-        body.Controls.Add(CreateTelemetryGroup("Ângulos, flags e timers", 280,
+        body.Controls.Add(CreateTelemetryGroup("Ângulos, flags e timers", 318,
             ("faceAngleX", "Face angle X"),
             ("faceAngleY", "Face angle Y"),
             ("faceAngleZ", "Face angle Z"),
