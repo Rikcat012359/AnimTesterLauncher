@@ -10,11 +10,4 @@
     <RootNamespace>AnimTesterLauncher</RootNamespace>
   </PropertyGroup>
 
-  <ItemGroup>
-    <Content Include="..\..\mods\anim-tester\**\*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <Link>mods\anim-tester\%(RecursiveDir)%(Filename)%(Extension)</Link>
-    </Content>
-  </ItemGroup>
 </Project>

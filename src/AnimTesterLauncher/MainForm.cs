@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using AnimTesterLauncher.Services;
 
@@ -133,12 +134,12 @@ public sealed class MainForm : Form
         _launchButton.ForeColor = Color.White;
         _launchButton.FlatStyle = FlatStyle.Flat;
         _launchButton.FlatAppearance.BorderSize = 0;
-        _launchButton.Click += (_, _) => LaunchGame();
+        _launchButton.Click += async (_, _) => await LaunchGameAsync();
 
-        _installButton.Text = "Instalar / atualizar Anim-Tester";
-        _installButton.Width = 220;
+        _installButton.Text = "Baixar / atualizar mods do GitHub";
+        _installButton.Width = 230;
         _installButton.Height = 36;
-        _installButton.Click += (_, _) => InstallMod();
+        _installButton.Click += async (_, _) => await UpdateModsFromGitHubAsync();
 
         var openDataButton = new Button
         {
@@ -344,7 +345,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private void LaunchGame()
+    private async Task LaunchGameAsync()
     {
         try
         {
@@ -370,20 +371,12 @@ public sealed class MainForm : Form
 
             SaveSettings();
 
-            bool installedNow = false;
-            if (ModInstaller.IsBundledModReady())
-            {
-                ModInstaller.InstallOrUpdate(userDataFolder);
-                installedNow = true;
-            }
+            // Fetch both reviewed Lua scripts from immutable GitHub commits and verify their Git blob IDs.
+            // SM64CoopDX loads them through its normal mod loader after the player enables each mod.
+            string modStatus = await GitHubModLoader.InstallOrUpdateAllAsync(userDataFolder);
 
             using Process process = GameLauncher.StartOriginalGame(executable);
-            string modStatus = installedNow
-                ? "Anim-Tester instalado/atualizado. Ative-o em Mods & Gamemodes."
-                : ModInstaller.IsInstalled(userDataFolder)
-                    ? "Anim-Tester já está instalado. Ative-o em Mods & Gamemodes."
-                    : "Anim-Tester não foi encontrado; use Instalar / atualizar Anim-Tester.";
-            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\n{modStatus}\r\nApós entrar e sincronizar, use /anim-test.";
+            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\n{modStatus}\r\nAtive Anim-Tester e Speedometer em Mods & Gamemodes.";
             RefreshGameProcessStatus();
         }
         catch (Exception ex)
@@ -392,7 +385,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private void InstallMod()
+    private async Task UpdateModsFromGitHubAsync()
     {
         try
         {
@@ -404,15 +397,23 @@ public sealed class MainForm : Form
                 return;
             }
 
-            ModInstaller.InstallOrUpdate(userDataFolder);
+            _installButton.Enabled = false;
+            _statusLabel.Text = "Baixando e verificando Anim-Tester e Speedometer do GitHub...";
+            string result = await GitHubModLoader.InstallOrUpdateAllAsync(userDataFolder);
+
             MessageBox.Show(this,
-                "Anim-Tester copiado para a pasta de mods do usuário. Nenhuma outra pasta de mod foi alterada.",
-                "Instalação concluída", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                result + "\r\n\r\nAbra Mods & Gamemodes no SM64CoopDX e habilite Anim-Tester e Speedometer.",
+                "Mods atualizados do GitHub", MessageBoxButtons.OK, MessageBoxIcon.Information);
             RefreshStatus();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Falha ao instalar o mod", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(this, ex.Message, "Falha ao carregar mods do GitHub", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            RefreshStatus();
+        }
+        finally
+        {
+            _installButton.Enabled = true;
         }
     }
 
@@ -484,32 +485,25 @@ public sealed class MainForm : Form
             nativeDataPath = false;
         }
 
-        bool bundledMod = ModInstaller.IsBundledModReady();
-        bool installedMod = !string.IsNullOrWhiteSpace(userDataFolder) && ModInstaller.IsInstalled(userDataFolder);
+        bool animTesterInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
+            && GitHubModLoader.IsInstalled(userDataFolder, "anim-tester");
+        bool speedometerInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
+            && GitHubModLoader.IsInstalled(userDataFolder, "speedometer");
 
         _launchButton.Enabled = exe is not null && nativeDataPath;
-        _installButton.Enabled = bundledMod && nativeDataPath;
+        _installButton.Enabled = nativeDataPath;
 
         var lines = new List<string>
         {
             exe is null ? "Jogo: selecione a pasta que contém sm64coopdx.exe." : $"Jogo: executável encontrado ({Path.GetFileName(exe)}).",
-            nativeDataPath ? $"AppData: selecionado corretamente ({userDataFolder})." : $"AppData: selecione a pasta detectada pelo jogo ({expected})."
+            nativeDataPath ? $"AppData: selecionado corretamente ({userDataFolder})." : $"AppData: selecione a pasta detectada pelo jogo ({expected}).",
+            animTesterInstalled ? "Anim-Tester: revisão aprovada do GitHub instalada." : "Anim-Tester: ausente ou diferente da revisão aprovada.",
+            speedometerInstalled ? "Speedometer: revisão aprovada do GitHub instalada." : "Speedometer: ausente ou diferente da revisão aprovada."
         };
 
-        if (installedMod)
-        {
-            lines.Add("Anim-Tester: instalado em mods\\anim-tester na pasta selecionada.");
-        }
-        else if (bundledMod)
-        {
-            lines.Add("Anim-Tester: pronto para instalar a partir do pacote do Launcher.");
-        }
-        else
-        {
-            lines.Add("Anim-Tester: main.lua não encontrado no pacote do Launcher.");
-        }
-
-        lines.Add("O Launcher monitora e pode focar o processo; não altera a memória do jogo.");
+        lines.Add("Ao iniciar, o Launcher baixa e verifica os dois mods antes de abrir o jogo.");
+        lines.Add("O SM64CoopDX ainda exige habilitar cada mod em Mods & Gamemodes.");
+        lines.Add("O Launcher não altera a memória do processo.");
         _statusLabel.Text = string.Join(Environment.NewLine, lines);
     }
 

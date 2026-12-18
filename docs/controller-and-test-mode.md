@@ -28,3 +28,12 @@ Por isso, o Launcher não finge que um botão local já executa comandos Lua. O 
 ## Próxima etapa arquitetural
 
 Se no futuro for criada uma build própria do cliente, a ponte nativa deverá ter um protocolo versionado, comandos permitidos por lista, identificadores de solicitação, respostas explícitas, escopo somente local e registro visível de cada ação. Recursos multiplayer devem continuar usando aprovação verificável de cada participante; uma simulação nunca pode ser apresentada como consentimento real.
+
+
+## Carregamento remoto dos mods
+
+O Launcher busca o arquivo de entrada do Anim-Tester e o arquivo de entrada do Speedometer em URLs raw do GitHub presas a commits imutáveis. Antes da instalação, confere o Git blob ID esperado e os marcadores estruturais do script. Os downloads dos dois arquivos são concluídos e validados antes de substituir qualquer `main.lua` instalado.
+
+O EXE não interpreta nem executa Lua por conta própria e não injeta uma DLL no jogo. Ele coloca cada script em sua pasta independente (`AppData/.../mods/anim-tester` e `AppData/.../mods/speedometer`); o SM64CoopDX carrega os scripts pelo sistema normal de mods depois que cada um é habilitado em **Mods & Gamemodes**. Isso testa o caminho GitHub → Launcher → pasta de mods → carregador Lua do jogo.
+
+O Speedometer foi mantido como HUD independente. Seu único hook é `HOOK_ON_HUD_RENDER`; não usa hooks de ação e não modifica movimento, velocidade ou estados do Mario.

@@ -1,6 +1,6 @@
 # Anim-Tester Launcher
 
-Launcher leve para Windows que inicia o executável original do SM64CoopDX e instala o Anim-Tester na pasta de mods do usuário.
+Launcher para Windows que inicia o executável original do SM64CoopDX e baixa os scripts aprovados de Anim-Tester e Speedometer diretamente do GitHub para a pasta de mods do usuário.
 
 ## Incluído
 
@@ -9,13 +9,15 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 - Detecção/validação da pasta de dados usada pelo SM64CoopDX em `%AppData%`.
 - Salvamento das configurações em `%LocalAppData%\AnimTesterLauncher\settings.json`.
 - Inicialização do executável original, sem modificá-lo.
-- Instalação/atualização somente de `mods/anim-tester`, preservando os outros mods.
-- Script completo do Anim-Tester fornecido pelo usuário em `mods/anim-tester/main.lua`.
+- Download do Anim-Tester e do Speedometer diretamente de revisões imutáveis do GitHub.
+- Verificação dos Git blob IDs e de marcadores esperados antes de instalar os scripts.
+- Instalação em pastas independentes (`mods/anim-tester` e `mods/speedometer`), preservando os demais mods.
 - Gate de sincronização: comando, controles e HUD do Anim-Tester ficam indisponíveis até o jogador local estar conectado e a área atual estar sincronizada.
 - Votação de autorização no chat público: 75% de aprovação, prazo de 30 segundos, um voto por jogador e expiração quando a composição da sala muda.
 - Monitoramento do processo `sm64coopdx.exe` e botão para focar a janela do jogo.
 - Simulador local de 100% de aprovação para testar a interface do Launcher, sem enviar votos.
 - Comando de teste solo `/anim-test-simulate-approval`, bloqueado quando há mais de um jogador conectado.
+- Speedometer independente: lê `gMarioStates[0].forwardVel` e desenha apenas o HUD; não altera ações, velocidades ou física do Mario.
 - Build self-contained Windows x64 pelo GitHub Actions.
 
 ## Como executar
@@ -25,9 +27,9 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 3. Abra `AnimTesterLauncher.exe`.
 4. Selecione a pasta onde está `sm64coopdx.exe`.
 5. Confirme a pasta AppData que o jogo realmente utiliza.
-6. Clique em **Instalar / atualizar Anim-Tester** se quiser instalar antes de abrir o jogo.
-7. Clique em **Iniciar SM64CoopDX**. O launcher também instala/atualiza o Anim-Tester automaticamente antes de abrir o jogo, sem alterar os outros mods.
-8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** na lista. Ao entrar na partida, o mod aguarda a sincronização da área.
+6. Clique em **Baixar / atualizar mods do GitHub** para instalar os dois scripts antes de abrir o jogo.
+7. Clique em **Iniciar SM64CoopDX**. O Launcher baixa e verifica automaticamente as revisões fixadas do Anim-Tester e do Speedometer antes de iniciar o executável original.
+8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** e **Speedometer** separadamente. Ao entrar na partida, o Anim-Tester aguarda a sincronização da área; o Speedometer renderiza seu HUD local.
 9. Use `/anim-test` ou `Z + D-pad Down` para iniciar a solicitação de autorização.
 10. O mod mostra uma linha pronta. Envie essa linha manualmente no chat público; os demais jogadores respondem com `!ANIMYES código` ou `!ANIMNO código`.
 11. O teste só é liberado quando pelo menos 75% dos jogadores conectados aprovam. Depois da aprovação, use `/anim-test` novamente para abrir o menu.
@@ -36,6 +38,10 @@ Launcher leve para Windows que inicia o executável original do SM64CoopDX e ins
 O painel de simulação do Launcher testa apenas o cálculo visual de aprovação no próprio EXE; ele não altera a autorização no jogo e não envia votos. O comando de teste solo no Lua só funciona quando há exatamente um jogador conectado. Em multiplayer, todos os votos continuam sendo reais.
 
 A votação funciona com jogadores que usam o SM64CoopDX normal: eles não precisam instalar o Anim-Tester nem um EXE editado, pois votam com mensagens comuns do chat. O jogo não oferece uma API Lua para o launcher injetar mensagens globais automaticamente; por isso, o solicitante precisa publicar a linha exibida pelo mod. Consulte [docs/anim-tester-approval-vote.md](docs/anim-tester-approval-vote.md) para as regras completas.
+## Speedometer independente
+
+O Speedometer aparece como um mod separado em **Mods & Gamemodes**. Seu checkbox **Enable Speedometer** controla apenas a exibição local. O script lê `gMarioStates[0].forwardVel` e desenha o valor no HUD; não registra hooks de ação, não chama `set_mario_action` e não modifica velocidade, posição ou física do Mario. O arquivo fica em [`mods/speedometer/main.lua`](mods/speedometer/main.lua).
+
 ## Controles do Anim-Tester
 
 - D-pad esquerda/direita: mudar animação ou quadro.
@@ -72,6 +78,10 @@ O workflow executa em cada push para `main`, Pull Request ou acionamento manual.
 
 Ao criar uma tag `v*`, o workflow também publica um Release com o ZIP do launcher.
 
+## Carregamento remoto do GitHub
+
+O Launcher busca os scripts de URLs `raw.githubusercontent.com` presas a commits específicos. Antes de gravar qualquer arquivo, calcula o Git blob ID (identificador SHA-1 do objeto Git) e compara com o ID esperado, além de verificar metadados e funções essenciais. Os dois scripts são baixados e verificados antes de substituir os arquivos locais. O EXE não executa Lua diretamente: ele instala os arquivos como mods independentes e o carregador normal do SM64CoopDX os executa quando o usuário os habilita em **Mods & Gamemodes**. As revisões remotas só mudam quando o Launcher é atualizado com novos commits e IDs aprovados.
+
 ## Integração e limites técnicos
 
 O Launcher monitora o processo do jogo e consegue focar sua janela. O botão de simulação é deliberadamente local; ele não afirma que os outros jogadores aceitaram. O cliente oficial não expõe ao Lua padrão um canal documentado de IPC para um EXE externo. No código-fonte do SM64CoopDX, as bibliotecas Lua `io`, `os`, `package` e `debug` só são carregadas quando `DEVELOPMENT` e `LUA_UNSAFE` estão definidos; o ModFS é um armazenamento sandboxed por mod, não um canal de comandos em tempo real. Uma integração EXE↔jogo realmente direta exigiria uma extensão nativa mantida no próprio cliente. Esta versão não injeta código, modifica memória do processo, falsifica votos nem ignora regras do servidor. Consulte [docs/controller-and-test-mode.md](docs/controller-and-test-mode.md).
@@ -83,6 +93,7 @@ O Launcher monitora o processo do jogo e consegue focar sua janela. O botão de 
 docs/anim-tester-match-gate.lua
 docs/controller-and-test-mode.md
 mods/anim-tester/main.lua
+mods/speedometer/main.lua
 src/AnimTesterLauncher/
   AnimTesterLauncher.csproj
   Program.cs
@@ -93,6 +104,7 @@ src/AnimTesterLauncher/
     ModInstaller.cs
     Sm64CoopDxPaths.cs
     GameProcessMonitor.cs
+    GitHubModLoader.cs
 AnimTesterLauncher.sln
 ```
 
@@ -104,4 +116,4 @@ AnimTesterLauncher.sln
 - [Estrutura NetworkPlayer](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/network/network_player.h)
 - [Resolução do diretório de usuário no Windows](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/platform.c)
 
-O launcher não altera o executável original nem tenta ocultar mods ou contornar regras de servidores. Use o mod apenas em servidores que permitam mods.
+O launcher não injeta código no processo, não altera o executável original e não tenta ocultar mods ou contornar regras de servidores. Use o mod apenas em servidores que permitam mods.
