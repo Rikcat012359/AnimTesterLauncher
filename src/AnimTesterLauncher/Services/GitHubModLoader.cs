@@ -45,7 +45,7 @@ internal static class GitHubModLoader
         new(
             "coopdx-memory-bridge",
             "-- name: CoopDX Memory Bridge",
-            new[] { "hook_event(HOOK_UPDATE", "mod_storage_save(\"telemetry\"", "gMarioStates[0]" })
+            new[] { "hook_event(HOOK_MARIO_UPDATE", "mod_storage_save(\"telemetry\"", "m.playerIndex ~= 0" })
     };
 
     private static HttpClient CreateHttpClient()
