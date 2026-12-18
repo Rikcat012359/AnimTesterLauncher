@@ -554,6 +554,8 @@ public sealed class MainForm : Form
             && GitHubModLoader.IsInstalled(userDataFolder, "anim-tester");
         bool speedometerInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
             && GitHubModLoader.IsInstalled(userDataFolder, "speedometer");
+        bool memoryBridgeInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
+            && GitHubModLoader.IsInstalled(userDataFolder, "coopdx-memory-bridge");
 
         _launchButton.Enabled = exe is not null && nativeDataPath;
         _installButton.Enabled = nativeDataPath && exe is not null;
@@ -563,7 +565,8 @@ public sealed class MainForm : Form
             exe is null ? "Jogo: selecione a pasta que contém sm64coopdx.exe." : $"Jogo: executável encontrado ({Path.GetFileName(exe)}).",
             nativeDataPath ? $"AppData: selecionado corretamente ({userDataFolder})." : $"AppData: selecione a pasta detectada pelo jogo ({expected}).",
             animTesterInstalled ? "Anim-Tester: revisão aprovada do GitHub instalada." : "Anim-Tester: ausente ou diferente da revisão aprovada.",
-            speedometerInstalled ? "Speedometer: revisão aprovada do GitHub instalada." : "Speedometer: ausente ou diferente da revisão aprovada."
+            speedometerInstalled ? "Speedometer: revisão aprovada do GitHub instalada." : "Speedometer: ausente ou diferente da revisão aprovada.",
+            memoryBridgeInstalled ? "CoopDX Memory Bridge: telemetria pronta para o inspetor." : "CoopDX Memory Bridge: será instalado pelo botão de atualização."
         };
 
         lines.Add("Iniciar SM64CoopDX não depende de internet; o botão Atualizar também inicia o jogo.");
