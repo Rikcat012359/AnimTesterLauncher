@@ -49,6 +49,13 @@ internal sealed class MemoryInspectorForm : Form
         public override string ToString() => $"0x{Address:X16}    {Value}";
     }
 
+    private sealed record ScanCandidate(ulong Address, byte[] PreviousValue);
+    private sealed record ScanBatch(
+        List<ScanCandidate> Candidates,
+        List<ScanResult> Results,
+        ulong BytesRead,
+        bool LimitReached);
+
     private sealed record ProcessItem(int Id, string Title)
     {
         public override string ToString() => string.IsNullOrWhiteSpace(Title)
@@ -75,14 +82,19 @@ internal sealed class MemoryInspectorForm : Form
     private readonly Label _status = new();
     private readonly ComboBox _dataType = new();
     private readonly ComboBox _scanScope = new();
+    private readonly ComboBox _firstScanMode = new();
+    private readonly ComboBox _nextScanMode = new();
     private readonly TextBox _scanValue = new();
+    private readonly TextBox _scanValueTo = new();
+    private readonly TextBox _nextScanValue = new();
+    private readonly TextBox _nextScanValueTo = new();
     private readonly ListBox _results = new();
     private readonly Label _scanStatus = new();
     private readonly Button _firstScan = new();
     private readonly Button _nextScan = new();
     private readonly Button _newScan = new();
     private readonly List<MemoryRegion> _knownRegions = new();
-    private readonly List<ulong> _candidateAddresses = new();
+    private readonly List<ScanCandidate> _candidates = new();
     private IntPtr _processHandle = IntPtr.Zero;
     private int _selectedPid;
     private bool _scanInProgress;
@@ -156,56 +168,110 @@ internal sealed class MemoryInspectorForm : Form
         var page = NewTab("Varredura de valores");
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
             Padding = new Padding(10), BackColor = page.BackColor
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
 
-        var options = new FlowLayoutPanel
+        var firstRow = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, WrapContents = true, BackColor = page.BackColor,
-            Padding = new Padding(0, 4, 0, 0)
+            Padding = new Padding(0, 5, 0, 0)
         };
-        options.Controls.Add(StyledLabel("Tipo:"));
+        firstRow.Controls.Add(StyledLabel("Tipo:"));
         _dataType.DropDownStyle = ComboBoxStyle.DropDownList;
-        _dataType.Items.AddRange(new object[] { "Byte (1)", "2 Bytes", "4 Bytes", "Float", "Double" });
+        _dataType.Items.AddRange(new object[]
+        {
+            "Byte (unsigned)", "2 Bytes (unsigned)", "4 Bytes (unsigned)", "8 Bytes (unsigned)",
+            "Float", "Double", "Byte (signed)", "2 Bytes (signed)", "4 Bytes (signed)", "8 Bytes (signed)"
+        });
         _dataType.SelectedIndex = 2;
-        _dataType.Width = 110;
+        _dataType.Width = 150;
         StyleControl(_dataType);
-        options.Controls.Add(_dataType);
+        firstRow.Controls.Add(_dataType);
 
-        options.Controls.Add(StyledLabel("Escopo:"));
+        firstRow.Controls.Add(StyledLabel("Escopo:"));
         _scanScope.DropDownStyle = ComboBoxStyle.DropDownList;
         _scanScope.Items.AddRange(new object[] { "Todas as regiões legíveis", "Região selecionada na guia Regiões" });
         _scanScope.SelectedIndex = 0;
-        _scanScope.Width = 260;
+        _scanScope.Width = 245;
         StyleControl(_scanScope);
-        options.Controls.Add(_scanScope);
+        firstRow.Controls.Add(_scanScope);
 
-        options.Controls.Add(StyledLabel("Valor exato:"));
-        _scanValue.Width = 130;
+        firstRow.Controls.Add(StyledLabel("Primeira varredura:"));
+        _firstScanMode.DropDownStyle = ComboBoxStyle.DropDownList;
+        _firstScanMode.Items.AddRange(new object[]
+        {
+            "Valor exato", "Maior que", "Menor que", "Entre dois valores", "Valor desconhecido"
+        });
+        _firstScanMode.SelectedIndex = 0;
+        _firstScanMode.Width = 165;
+        StyleControl(_firstScanMode);
+        _firstScanMode.SelectedIndexChanged += (_, _) => UpdateScanInputState();
+        firstRow.Controls.Add(_firstScanMode);
+
+        _scanValue.Width = 88;
         _scanValue.Text = "0";
+        _scanValue.PlaceholderText = "Valor";
         StyleControl(_scanValue);
-        options.Controls.Add(_scanValue);
+        firstRow.Controls.Add(_scanValue);
+
+        _scanValueTo.Width = 88;
+        _scanValueTo.PlaceholderText = "Até";
+        _scanValueTo.Enabled = false;
+        StyleControl(_scanValueTo);
+        firstRow.Controls.Add(_scanValueTo);
 
         _firstScan.Text = "Primeira varredura";
         StyleButton(_firstScan, 140);
         _firstScan.Click += async (_, _) => await RunScanAsync(false);
-        options.Controls.Add(_firstScan);
+        firstRow.Controls.Add(_firstScan);
+        layout.Controls.Add(firstRow, 0, 0);
+
+        var nextRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, WrapContents = true, BackColor = page.BackColor,
+            Padding = new Padding(0, 5, 0, 0)
+        };
+        nextRow.Controls.Add(StyledLabel("Próxima varredura:"));
+        _nextScanMode.DropDownStyle = ComboBoxStyle.DropDownList;
+        _nextScanMode.Items.AddRange(new object[]
+        {
+            "Valor exato", "Maior que", "Menor que", "Aumentou", "Diminuiu",
+            "Mudou", "Não mudou", "Aumentou por", "Diminuiu por", "Entre dois valores"
+        });
+        _nextScanMode.SelectedIndex = 5;
+        _nextScanMode.Width = 175;
+        StyleControl(_nextScanMode);
+        _nextScanMode.SelectedIndexChanged += (_, _) => UpdateScanInputState();
+        nextRow.Controls.Add(_nextScanMode);
+
+        _nextScanValue.Width = 88;
+        _nextScanValue.PlaceholderText = "Valor";
+        _nextScanValue.Text = "0";
+        StyleControl(_nextScanValue);
+        nextRow.Controls.Add(_nextScanValue);
+
+        _nextScanValueTo.Width = 88;
+        _nextScanValueTo.PlaceholderText = "Até";
+        _nextScanValueTo.Enabled = false;
+        StyleControl(_nextScanValueTo);
+        nextRow.Controls.Add(_nextScanValueTo);
 
         _nextScan.Text = "Próxima varredura";
-        StyleButton(_nextScan, 140);
+        StyleButton(_nextScan, 145);
         _nextScan.Enabled = false;
         _nextScan.Click += async (_, _) => await RunScanAsync(true);
-        options.Controls.Add(_nextScan);
+        nextRow.Controls.Add(_nextScan);
 
         _newScan.Text = "Nova varredura";
         StyleButton(_newScan, 120);
         _newScan.Click += (_, _) => ResetScan();
-        options.Controls.Add(_newScan);
-        layout.Controls.Add(options, 0, 0);
+        nextRow.Controls.Add(_newScan);
+        layout.Controls.Add(nextRow, 0, 1);
 
         _results.Dock = DockStyle.Fill;
         _results.BackColor = Color.FromArgb(7, 12, 9);
@@ -222,14 +288,15 @@ internal sealed class MemoryInspectorForm : Form
                 ReadMemoryAtAddress();
             }
         };
-        layout.Controls.Add(_results, 0, 1);
+        layout.Controls.Add(_results, 0, 2);
 
         _scanStatus.Dock = DockStyle.Fill;
         _scanStatus.TextAlign = ContentAlignment.MiddleLeft;
         _scanStatus.ForeColor = Color.FromArgb(151, 177, 158);
-        _scanStatus.Text = "Selecione o processo. Faça a primeira varredura e refine os resultados com Próxima varredura.";
-        layout.Controls.Add(_scanStatus, 0, 2);
+        _scanStatus.Text = "Use Valor desconhecido para começar sem saber o número; depois compare alterações entre varreduras.";
+        layout.Controls.Add(_scanStatus, 0, 3);
         page.Controls.Add(layout);
+        UpdateScanInputState();
         return page;
     }
 
@@ -451,55 +518,133 @@ internal sealed class MemoryInspectorForm : Form
             _scanStatus.Text = "Selecione um processo válido primeiro.";
             return;
         }
+
         if (_knownRegions.Count == 0) ScanRegions();
         if (_knownRegions.Count == 0)
         {
             _scanStatus.Text = "Nenhuma região legível disponível.";
             return;
         }
-        if (!TryGetSearchBytes(_scanValue.Text.Trim(), _dataType.SelectedIndex, out byte[] target, out string error))
-        {
-            _scanStatus.Text = error;
-            return;
-        }
-        if (nextScan && _candidateAddresses.Count == 0)
-        {
-            _scanStatus.Text = "Não há resultados anteriores. Faça uma primeira varredura.";
-            return;
-        }
 
-        List<MemoryRegion> regions;
-        if (_scanScope.SelectedIndex == 1)
+        int typeIndex = _dataType.SelectedIndex;
+        int mode = nextScan ? _nextScanMode.SelectedIndex : _firstScanMode.SelectedIndex;
+        byte[]? firstBytes = null;
+        byte[]? secondBytes = null;
+        decimal firstValue = 0;
+        decimal secondValue = 0;
+
+        if (!nextScan)
         {
-            if (_regions.SelectedItem is not MemoryRegion selected)
+            if (mode != 4)
             {
-                _scanStatus.Text = "Na guia Regiões do processo, selecione uma região primeiro.";
+                if (!TryGetSearchBytes(_scanValue.Text.Trim(), typeIndex,
+                    out firstBytes, out firstValue, out string error))
+                {
+                    _scanStatus.Text = error;
+                    return;
+                }
+
+                if (mode == 3)
+                {
+                    if (!TryGetSearchBytes(_scanValueTo.Text.Trim(), typeIndex,
+                        out secondBytes, out secondValue, out error))
+                    {
+                        _scanStatus.Text = "Segundo valor inválido: " + error;
+                        return;
+                    }
+                    if (firstValue > secondValue)
+                    {
+                        _scanStatus.Text = "No intervalo, o primeiro valor precisa ser menor ou igual ao segundo.";
+                        return;
+                    }
+                }
+            }
+        }
+        else
+        {
+            if (_candidates.Count == 0)
+            {
+                _scanStatus.Text = "Não há resultados anteriores. Faça a primeira varredura.";
                 return;
             }
-            regions = new List<MemoryRegion> { selected };
+
+            if (mode == 0 || mode == 1 || mode == 2 || mode == 7 || mode == 8 || mode == 9)
+            {
+                if (!TryGetSearchBytes(_nextScanValue.Text.Trim(), typeIndex,
+                    out firstBytes, out firstValue, out string error))
+                {
+                    _scanStatus.Text = error;
+                    return;
+                }
+
+                if (mode == 9)
+                {
+                    if (!TryGetSearchBytes(_nextScanValueTo.Text.Trim(), typeIndex,
+                        out secondBytes, out secondValue, out error))
+                    {
+                        _scanStatus.Text = "Segundo valor inválido: " + error;
+                        return;
+                    }
+                    if (firstValue > secondValue)
+                    {
+                        _scanStatus.Text = "No intervalo, o primeiro valor precisa ser menor ou igual ao segundo.";
+                        return;
+                    }
+                }
+            }
         }
-        else regions = new List<MemoryRegion>(_knownRegions);
+
+        List<MemoryRegion> regions = new();
+        if (!nextScan)
+        {
+            if (_scanScope.SelectedIndex == 1)
+            {
+                if (_regions.SelectedItem is not MemoryRegion selected)
+                {
+                    _scanStatus.Text = "Na guia Regiões do processo, selecione uma região primeiro.";
+                    return;
+                }
+                regions.Add(selected);
+            }
+            else
+            {
+                regions.AddRange(_knownRegions);
+            }
+        }
 
         _scanInProgress = true;
         SetScanControls(false);
-        _scanStatus.Text = nextScan ? "Refinando resultados..." : "Pesquisando memória legível...";
+        _scanStatus.Text = nextScan
+            ? "Comparando os valores atuais com a fotografia da varredura anterior..."
+            : mode == 4 ? "Registrando uma fotografia inicial dos valores..." : "Pesquisando memória legível...";
+
         try
         {
             IntPtr handle = _processHandle;
-            int typeIndex = _dataType.SelectedIndex;
-            List<ScanResult> found = await Task.Run(() =>
-                nextScan
-                    ? RefineCandidates(handle, _candidateAddresses, target, typeIndex)
-                    : FirstScan(handle, regions, target, typeIndex));
+            List<ScanCandidate> priorCandidates = nextScan
+                ? new List<ScanCandidate>(_candidates)
+                : new List<ScanCandidate>();
 
-            _candidateAddresses.Clear();
-            foreach (ScanResult result in found) _candidateAddresses.Add(result.Address);
+            ScanBatch batch = await Task.Run(() => nextScan
+                ? RefineCandidates(handle, priorCandidates, typeIndex, mode,
+                    firstBytes, firstValue, secondValue)
+                : FirstScan(handle, regions, typeIndex, mode,
+                    firstBytes, firstValue, secondValue));
+
+            _candidates.Clear();
+            _candidates.AddRange(batch.Candidates);
+
             _results.BeginUpdate();
             _results.Items.Clear();
-            foreach (ScanResult result in found) _results.Items.Add(result);
+            foreach (ScanResult result in batch.Results)
+                _results.Items.Add(result);
             _results.EndUpdate();
-            _nextScan.Enabled = _candidateAddresses.Count > 0;
-            _scanStatus.Text = $"{_candidateAddresses.Count:N0} resultado(s). Duplo clique em um endereço para abrir no visualizador.";
+
+            _scanStatus.Text = $"{_candidates.Count:N0} resultado(s) • {batch.BytesRead / (1024.0 * 1024.0):N1} MB lidos.";
+            if (batch.LimitReached)
+                _scanStatus.Text += " Limite de 100.000 resultados atingido.";
+            if (_candidates.Count == 0)
+                _scanStatus.Text += " Nenhum endereço permaneceu; use Nova varredura para recomeçar.";
         }
         catch (Exception ex)
         {
@@ -512,59 +657,230 @@ internal sealed class MemoryInspectorForm : Form
         }
     }
 
-    private List<ScanResult> FirstScan(IntPtr handle, List<MemoryRegion> regions, byte[] target, int typeIndex)
+    private ScanBatch FirstScan(
+        IntPtr handle,
+        List<MemoryRegion> regions,
+        int typeIndex,
+        int mode,
+        byte[]? targetBytes,
+        decimal targetValue,
+        decimal upperValue)
     {
-        var found = new List<ScanResult>();
+        var candidates = new List<ScanCandidate>();
+        var results = new List<ScanResult>();
+        int width = GetDataWidth(typeIndex);
         ulong totalRead = 0;
+        const ulong maxBytesToRead = 512UL * 1024 * 1024;
+        bool limitReached = false;
+
         foreach (MemoryRegion region in regions)
         {
             ulong offset = 0;
-            while (offset < region.Size && found.Count < MaxResults && totalRead < 512UL * 1024 * 1024)
+            byte[] carry = Array.Empty<byte>();
+
+            while (offset < region.Size && candidates.Count < MaxResults && totalRead < maxBytesToRead)
             {
-                int count = (int)Math.Min((ulong)ChunkSize, region.Size - offset);
+                int count = (int)Math.Min((ulong)ChunkSize,
+                    Math.Min(region.Size - offset, maxBytesToRead - totalRead));
+                if (count <= 0) break;
+
                 var buffer = new byte[count];
-                bool ok = ReadProcessMemory(handle, new IntPtr(unchecked((long)(region.Base + offset))),
+                bool ok = ReadProcessMemory(handle,
+                    new IntPtr(unchecked((long)(region.Base + offset))),
                     buffer, (UIntPtr)count, out UIntPtr bytesRead);
                 int actual = (int)Math.Min((ulong)count, bytesRead.ToUInt64());
-                if (ok || actual > 0)
+
+                if (actual > 0)
                 {
-                    int width = target.Length;
-                    for (int i = 0; i <= actual - width && found.Count < MaxResults; i++)
+                    var combined = new byte[carry.Length + actual];
+                    if (carry.Length > 0)
+                        Buffer.BlockCopy(carry, 0, combined, 0, carry.Length);
+                    Buffer.BlockCopy(buffer, 0, combined, carry.Length, actual);
+
+                    ulong combinedAddress = region.Base + offset - (ulong)carry.Length;
+                    for (int i = 0; i <= combined.Length - width && candidates.Count < MaxResults; i++)
                     {
-                        if (Matches(buffer, i, target))
-                        {
-                            ulong foundAddress = region.Base + offset + (ulong)i;
-                            found.Add(new ScanResult(foundAddress, FormatValue(buffer, i, typeIndex)));
-                        }
+                        if (!MatchesFirstScan(combined, i, typeIndex, mode,
+                            targetBytes, targetValue, upperValue))
+                            continue;
+
+                        var snapshot = new byte[width];
+                        Buffer.BlockCopy(combined, i, snapshot, 0, width);
+                        ulong foundAddress = combinedAddress + (ulong)i;
+                        candidates.Add(new ScanCandidate(foundAddress, snapshot));
+                        results.Add(new ScanResult(foundAddress, FormatValue(snapshot, 0, typeIndex)));
                     }
+
                     totalRead += (ulong)actual;
+                    int carryLength = ok && actual == count ? Math.Min(width - 1, combined.Length) : 0;
+                    carry = new byte[carryLength];
+                    if (carryLength > 0)
+                        Buffer.BlockCopy(combined, combined.Length - carryLength, carry, 0, carryLength);
                 }
+                else
+                {
+                    carry = Array.Empty<byte>();
+                }
+
                 offset += (ulong)count;
             }
-            if (found.Count >= MaxResults || totalRead >= 512UL * 1024 * 1024) break;
+
+            if (candidates.Count >= MaxResults)
+            {
+                limitReached = true;
+                break;
+            }
+            if (totalRead >= maxBytesToRead)
+            {
+                limitReached = true;
+                break;
+            }
         }
-        return found;
+
+        return new ScanBatch(candidates, results, totalRead, limitReached);
     }
 
-    private List<ScanResult> RefineCandidates(IntPtr handle, List<ulong> candidates, byte[] target, int typeIndex)
+    private ScanBatch RefineCandidates(
+        IntPtr handle,
+        List<ScanCandidate> previous,
+        int typeIndex,
+        int mode,
+        byte[]? targetBytes,
+        decimal targetValue,
+        decimal upperValue)
     {
-        var found = new List<ScanResult>();
-        foreach (ulong address in candidates)
+        var candidates = new List<ScanCandidate>();
+        var results = new List<ScanResult>();
+        ulong totalRead = 0;
+        int width = GetDataWidth(typeIndex);
+
+        foreach (ScanCandidate candidate in previous)
         {
-            var buffer = new byte[target.Length];
-            bool ok = ReadProcessMemory(handle, new IntPtr(unchecked((long)address)),
-                buffer, (UIntPtr)buffer.Length, out UIntPtr bytesRead);
-            if (ok && bytesRead.ToUInt64() == (ulong)buffer.Length && Matches(buffer, 0, target))
-                found.Add(new ScanResult(address, FormatValue(buffer, 0, typeIndex)));
+            var current = new byte[width];
+            bool ok = ReadProcessMemory(handle,
+                new IntPtr(unchecked((long)candidate.Address)),
+                current, (UIntPtr)width, out UIntPtr bytesRead);
+
+            if (!ok || bytesRead.ToUInt64() != (ulong)width)
+                continue;
+
+            totalRead += (ulong)width;
+            if (!MatchesNextScan(current, candidate.PreviousValue, typeIndex,
+                mode, targetBytes, targetValue, upperValue))
+                continue;
+
+            var snapshot = new byte[width];
+            Buffer.BlockCopy(current, 0, snapshot, 0, width);
+            candidates.Add(new ScanCandidate(candidate.Address, snapshot));
+            results.Add(new ScanResult(candidate.Address, FormatValue(current, 0, typeIndex)));
         }
-        return found;
+
+        return new ScanBatch(candidates, results, totalRead, false);
+    }
+
+    private static bool MatchesFirstScan(
+        byte[] data, int offset, int typeIndex, int mode,
+        byte[]? targetBytes, decimal targetValue, decimal upperValue)
+    {
+        if (mode == 4) return true;
+
+        if (mode == 0)
+            return targetBytes is not null && Matches(data, offset, targetBytes);
+
+        if (!TryReadNumeric(data, offset, typeIndex, out decimal current))
+            return false;
+
+        return mode switch
+        {
+            1 => current > targetValue,
+            2 => current < targetValue,
+            3 => current >= targetValue && current <= upperValue,
+            _ => false
+        };
+    }
+
+    private static bool MatchesNextScan(
+        byte[] current, byte[] previous, int typeIndex, int mode,
+        byte[]? targetBytes, decimal targetValue, decimal upperValue)
+    {
+        if (mode == 5) return !Matches(current, 0, previous);
+        if (mode == 6) return Matches(current, 0, previous);
+
+        if (!TryReadNumeric(current, 0, typeIndex, out decimal currentValue))
+            return false;
+
+        if (mode == 0)
+            return currentValue == targetValue;
+        if (mode == 1)
+            return currentValue > targetValue;
+        if (mode == 2)
+            return currentValue < targetValue;
+        if (mode == 9)
+            return currentValue >= targetValue && currentValue <= upperValue;
+
+        if (!TryReadNumeric(previous, 0, typeIndex, out decimal previousValue))
+            return false;
+
+        return mode switch
+        {
+            3 => currentValue > previousValue,
+            4 => currentValue < previousValue,
+            7 => currentValue - previousValue == targetValue,
+            8 => previousValue - currentValue == targetValue,
+            _ => false
+        };
     }
 
     private static bool Matches(byte[] source, int offset, byte[] target)
     {
+        if (offset < 0 || offset + target.Length > source.Length) return false;
         for (int i = 0; i < target.Length; i++)
             if (source[offset + i] != target[i]) return false;
         return true;
+    }
+
+    private static int GetDataWidth(int typeIndex) => typeIndex switch
+    {
+        0 or 6 => 1,
+        1 or 7 => 2,
+        2 or 8 => 4,
+        3 or 9 or 5 => 8,
+        4 => 4,
+        _ => 4
+    };
+
+    private static bool TryReadNumeric(byte[] data, int offset, int typeIndex, out decimal value)
+    {
+        value = 0;
+        try
+        {
+            switch (typeIndex)
+            {
+                case 0: value = data[offset]; return true;
+                case 1: value = BitConverter.ToUInt16(data, offset); return true;
+                case 2: value = BitConverter.ToUInt32(data, offset); return true;
+                case 3: value = BitConverter.ToUInt64(data, offset); return true;
+                case 4:
+                    float single = BitConverter.ToSingle(data, offset);
+                    return float.IsFinite(single) && decimal.TryParse(
+                        single.ToString("R", CultureInfo.InvariantCulture),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+                case 5:
+                    double dbl = BitConverter.ToDouble(data, offset);
+                    return double.IsFinite(dbl) && decimal.TryParse(
+                        dbl.ToString("R", CultureInfo.InvariantCulture),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+                case 6: value = unchecked((sbyte)data[offset]); return true;
+                case 7: value = BitConverter.ToInt16(data, offset); return true;
+                case 8: value = BitConverter.ToInt32(data, offset); return true;
+                case 9: value = BitConverter.ToInt64(data, offset); return true;
+                default: return false;
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException || ex is OverflowException)
+        {
+            return false;
+        }
     }
 
     private static string FormatValue(byte[] data, int offset, int typeIndex) => typeIndex switch
@@ -572,43 +888,87 @@ internal sealed class MemoryInspectorForm : Form
         0 => data[offset].ToString(CultureInfo.InvariantCulture),
         1 => BitConverter.ToUInt16(data, offset).ToString(CultureInfo.InvariantCulture),
         2 => BitConverter.ToUInt32(data, offset).ToString(CultureInfo.InvariantCulture),
-        3 => BitConverter.ToSingle(data, offset).ToString("G", CultureInfo.InvariantCulture),
-        4 => BitConverter.ToDouble(data, offset).ToString("G", CultureInfo.InvariantCulture),
+        3 => BitConverter.ToUInt64(data, offset).ToString(CultureInfo.InvariantCulture),
+        4 => BitConverter.ToSingle(data, offset).ToString("G", CultureInfo.InvariantCulture),
+        5 => BitConverter.ToDouble(data, offset).ToString("G", CultureInfo.InvariantCulture),
+        6 => unchecked((sbyte)data[offset]).ToString(CultureInfo.InvariantCulture),
+        7 => BitConverter.ToInt16(data, offset).ToString(CultureInfo.InvariantCulture),
+        8 => BitConverter.ToInt32(data, offset).ToString(CultureInfo.InvariantCulture),
+        9 => BitConverter.ToInt64(data, offset).ToString(CultureInfo.InvariantCulture),
         _ => "?"
     };
 
-    private static bool TryGetSearchBytes(string value, int typeIndex, out byte[] bytes, out string error)
+    private static bool TryGetSearchBytes(
+        string value, int typeIndex, out byte[] bytes, out decimal numericValue, out string error)
     {
         bytes = Array.Empty<byte>();
-        error = "Valor inválido para o tipo selecionado.";
+        numericValue = 0;
+        error = "Valor inválido para o tipo selecionado. Use ponto como separador decimal.";
         try
         {
             switch (typeIndex)
             {
                 case 0:
                     if (byte.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out byte b))
-                    { bytes = new byte[] { b }; return true; }
+                    { bytes = new[] { b }; numericValue = b; return true; }
                     break;
                 case 1:
-                    if (ushort.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort s))
-                    { bytes = BitConverter.GetBytes(s); return true; }
+                    if (ushort.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort us))
+                    { bytes = BitConverter.GetBytes(us); numericValue = us; return true; }
                     break;
                 case 2:
-                    if (uint.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint i))
-                    { bytes = BitConverter.GetBytes(i); return true; }
+                    if (uint.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint ui))
+                    { bytes = BitConverter.GetBytes(ui); numericValue = ui; return true; }
                     break;
                 case 3:
-                    if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float f))
-                    { bytes = BitConverter.GetBytes(f); return true; }
+                    if (ulong.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong ul))
+                    { bytes = BitConverter.GetBytes(ul); numericValue = ul; return true; }
                     break;
                 case 4:
-                    if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
+                    if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && float.IsFinite(f)
+                        && decimal.TryParse(f.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out numericValue))
+                    { bytes = BitConverter.GetBytes(f); return true; }
+                    break;
+                case 5:
+                    if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) && double.IsFinite(d)
+                        && decimal.TryParse(d.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out numericValue))
                     { bytes = BitConverter.GetBytes(d); return true; }
+                    break;
+                case 6:
+                    if (sbyte.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out sbyte sb))
+                    { bytes = new[] { unchecked((byte)sb) }; numericValue = sb; return true; }
+                    break;
+                case 7:
+                    if (short.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out short ss))
+                    { bytes = BitConverter.GetBytes(ss); numericValue = ss; return true; }
+                    break;
+                case 8:
+                    if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int si))
+                    { bytes = BitConverter.GetBytes(si); numericValue = si; return true; }
+                    break;
+                case 9:
+                    if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long sl))
+                    { bytes = BitConverter.GetBytes(sl); numericValue = sl; return true; }
                     break;
             }
         }
-        catch { }
+        catch (Exception ex) when (ex is ArgumentException || ex is OverflowException) { }
         return false;
+    }
+
+    private void UpdateScanInputState()
+    {
+        int firstMode = _firstScanMode.SelectedIndex;
+        _scanValue.Enabled = firstMode != 4 && firstMode >= 0;
+        _scanValueTo.Enabled = firstMode == 3;
+
+        int nextMode = _nextScanMode.SelectedIndex;
+        bool needsSingleValue = nextMode == 0 || nextMode == 1 || nextMode == 2
+            || nextMode == 7 || nextMode == 8;
+        _nextScanValue.Enabled = needsSingleValue || nextMode == 9;
+        _nextScanValueTo.Enabled = nextMode == 9;
     }
 
     private void SetScanControls(bool enabled)
@@ -616,18 +976,26 @@ internal sealed class MemoryInspectorForm : Form
         _processes.Enabled = enabled;
         _dataType.Enabled = enabled;
         _scanScope.Enabled = enabled;
-        _scanValue.Enabled = enabled;
+        _firstScanMode.Enabled = enabled;
+        _nextScanMode.Enabled = enabled;
+        _scanValue.Enabled = enabled && _firstScanMode.SelectedIndex != 4;
+        _scanValueTo.Enabled = enabled && _firstScanMode.SelectedIndex == 3;
+        _nextScanValue.Enabled = enabled && (_nextScanMode.SelectedIndex == 0
+            || _nextScanMode.SelectedIndex == 1 || _nextScanMode.SelectedIndex == 2
+            || _nextScanMode.SelectedIndex == 7 || _nextScanMode.SelectedIndex == 8
+            || _nextScanMode.SelectedIndex == 9);
+        _nextScanValueTo.Enabled = enabled && _nextScanMode.SelectedIndex == 9;
         _firstScan.Enabled = enabled;
         _newScan.Enabled = enabled;
-        _nextScan.Enabled = enabled && _candidateAddresses.Count > 0;
+        _nextScan.Enabled = enabled && _candidates.Count > 0;
     }
 
     private void ResetScan()
     {
-        _candidateAddresses.Clear();
+        _candidates.Clear();
         _results.Items.Clear();
         _nextScan.Enabled = false;
-        _scanStatus.Text = "Varredura limpa. Configure o tipo e o valor e clique em Primeira varredura.";
+        _scanStatus.Text = "Varredura limpa. Escolha o tipo e o modo da primeira varredura.";
     }
 
     private void ReadMemoryAtAddress()
