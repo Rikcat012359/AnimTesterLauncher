@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "branch": "main",
+  "mods": [
+    {
+      "folderName": "anim-tester",
+      "gitBlobSha": "bac39a47251a667cab9d7c04190701fd6cee52a4"
+    },
+    {
+      "folderName": "speedometer",
+      "gitBlobSha": "beb1ad73e81937be6d3a9fa9ee8f5e794dc53348"
+    }
+  ]
+}
