@@ -23,13 +23,8 @@ local function as_integer(value)
     return string.format("%.0f", as_number(value))
 end
 
-local function publish_local_mario()
-    if gMarioStates == nil then
-        return
-    end
-
-    local m = gMarioStates[0]
-    if m == nil or m.pos == nil or m.vel == nil or m.faceAngle == nil then
+local function publish_local_mario(m)
+    if m == nil or m.playerIndex ~= 0 or m.pos == nil or m.vel == nil or m.faceAngle == nil then
         return
     end
 
@@ -85,9 +80,13 @@ local function publish_local_mario()
     mod_storage_save("telemetry", payload)
 end
 
-hook_event(HOOK_UPDATE, function()
+hook_event(HOOK_MARIO_UPDATE, function(m)
+    if m == nil or m.playerIndex ~= 0 then
+        return
+    end
+
     sampleCounter = sampleCounter + 1
     if sampleCounter % SAMPLE_EVERY_FRAMES == 0 then
-        publish_local_mario()
+        publish_local_mario(m)
     end
 end)
