@@ -26,11 +26,18 @@ jobs:
         shell: pwsh
         run: dotnet publish .\src\AnimTesterLauncher\AnimTesterLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false
 
+      - name: Package publish folder for download and release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $publishDir = "src/AnimTesterLauncher/bin/Release/net8.0-windows/win-x64/publish"
+          Compress-Archive -Path "$publishDir/*" -DestinationPath "dist/AnimTesterLauncher-win-x64.zip" -Force
+
       - name: Upload launcher artifact
         uses: actions/upload-artifact@v4
         with:
           name: AnimTesterLauncher-win-x64
-          path: src/AnimTesterLauncher/bin/Release/net8.0-windows/win-x64/publish/
+          path: dist/AnimTesterLauncher-win-x64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -39,4 +46,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: src/AnimTesterLauncher/bin/Release/net8.0-windows/win-x64/publish/AnimTesterLauncher.exe
+          files: dist/AnimTesterLauncher-win-x64.zip
