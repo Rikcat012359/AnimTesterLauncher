@@ -54,7 +54,8 @@ internal sealed class MemoryInspectorForm : Form
         List<ScanCandidate> Candidates,
         List<ScanResult> Results,
         ulong BytesRead,
-        bool LimitReached);
+        bool ResultLimitReached,
+        bool ReadLimitReached);
 
     private sealed record ProcessItem(int Id, string Title)
     {
@@ -171,7 +172,7 @@ internal sealed class MemoryInspectorForm : Form
             Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
             Padding = new Padding(10), BackColor = page.BackColor
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
@@ -641,8 +642,10 @@ internal sealed class MemoryInspectorForm : Form
             _results.EndUpdate();
 
             _scanStatus.Text = $"{_candidates.Count:N0} resultado(s) • {batch.BytesRead / (1024.0 * 1024.0):N1} MB lidos.";
-            if (batch.LimitReached)
+            if (batch.ResultLimitReached)
                 _scanStatus.Text += " Limite de 100.000 resultados atingido.";
+            if (batch.ReadLimitReached)
+                _scanStatus.Text += " Limite de leitura de 512 MB atingido.";
             if (_candidates.Count == 0)
                 _scanStatus.Text += " Nenhum endereço permaneceu; use Nova varredura para recomeçar.";
         }
@@ -671,7 +674,8 @@ internal sealed class MemoryInspectorForm : Form
         int width = GetDataWidth(typeIndex);
         ulong totalRead = 0;
         const ulong maxBytesToRead = 512UL * 1024 * 1024;
-        bool limitReached = false;
+        bool resultLimitReached = false;
+        bool readLimitReached = false;
 
         foreach (MemoryRegion region in regions)
         {
@@ -727,17 +731,18 @@ internal sealed class MemoryInspectorForm : Form
 
             if (candidates.Count >= MaxResults)
             {
-                limitReached = true;
+                resultLimitReached = true;
                 break;
             }
             if (totalRead >= maxBytesToRead)
             {
-                limitReached = true;
+                readLimitReached = true;
                 break;
             }
         }
 
-        return new ScanBatch(candidates, results, totalRead, limitReached);
+        return new ScanBatch(candidates, results, totalRead,
+            resultLimitReached, readLimitReached);
     }
 
     private ScanBatch RefineCandidates(
@@ -775,7 +780,7 @@ internal sealed class MemoryInspectorForm : Form
             results.Add(new ScanResult(candidate.Address, FormatValue(current, 0, typeIndex)));
         }
 
-        return new ScanBatch(candidates, results, totalRead, false);
+        return new ScanBatch(candidates, results, totalRead, false, false);
     }
 
     private static bool MatchesFirstScan(
