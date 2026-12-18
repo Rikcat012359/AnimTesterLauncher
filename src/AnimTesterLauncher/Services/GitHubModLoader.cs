@@ -41,7 +41,11 @@ internal static class GitHubModLoader
         new(
             "speedometer",
             "-- name: Speedometer",
-            new[] { "hook_mod_menu_checkbox(", "HOOK_ON_HUD_RENDER", "local m = gMarioStates[0]", "return m.forwardVel or 0" })
+            new[] { "hook_mod_menu_checkbox(", "HOOK_ON_HUD_RENDER", "local m = gMarioStates[0]", "return m.forwardVel or 0" }),
+        new(
+            "coopdx-memory-bridge",
+            "-- name: CoopDX Memory Bridge",
+            new[] { "hook_event(HOOK_UPDATE", "mod_storage_save(\"telemetry\"", "gMarioStates[0]" })
     };
 
     private static HttpClient CreateHttpClient()
