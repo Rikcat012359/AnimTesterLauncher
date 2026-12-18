@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
@@ -99,9 +100,14 @@ internal sealed class MemoryInspectorForm : Form
     private IntPtr _processHandle = IntPtr.Zero;
     private int _selectedPid;
     private bool _scanInProgress;
+    private readonly string _userDataFolder;
+    private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 250 };
+    private readonly Label _telemetryStatus = new();
+    private readonly Dictionary<string, Label> _telemetryValueLabels = new(StringComparer.Ordinal);
 
-    public MemoryInspectorForm()
+    public MemoryInspectorForm(string userDataFolder)
     {
+        _userDataFolder = Path.GetFullPath(userDataFolder);
         Text = "AnimTester — Explorador de memória";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(980, 680);
@@ -111,7 +117,23 @@ internal sealed class MemoryInspectorForm : Form
         Font = new Font("Segoe UI", 9F);
         BuildUi();
         RefreshProcesses();
-        FormClosed += (_, _) => CloseProcessHandle();
+        _telemetryTimer.Tick += (_, _) =>
+        {
+            if (_tabs.SelectedIndex == 3)
+                RefreshCoopDxTelemetry();
+        };
+        _telemetryTimer.Start();
+        _tabs.SelectedIndexChanged += (_, _) =>
+        {
+            if (_tabs.SelectedIndex == 3)
+                RefreshCoopDxTelemetry();
+        };
+        FormClosed += (_, _) =>
+        {
+            _telemetryTimer.Stop();
+            _telemetryTimer.Dispose();
+            CloseProcessHandle();
+        };
     }
 
     private void BuildUi()
@@ -160,6 +182,7 @@ internal sealed class MemoryInspectorForm : Form
         _tabs.Controls.Add(BuildScanTab());
         _tabs.Controls.Add(BuildMemoryTab());
         _tabs.Controls.Add(BuildRegionsTab());
+        _tabs.Controls.Add(BuildCoopDxDataTab());
         root.Controls.Add(_tabs, 0, 2);
         Controls.Add(root);
     }
@@ -395,6 +418,308 @@ internal sealed class MemoryInspectorForm : Form
         layout.Controls.Add(_regions, 0, 1);
         page.Controls.Add(layout);
         return page;
+    }
+
+    private TabPage BuildCoopDxDataTab()
+    {
+        var page = NewTab("Dados do CoopDX");
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 2,
+            Padding = new Padding(10),
+            BackColor = page.BackColor
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var header = new Panel { Dock = DockStyle.Fill, BackColor = page.BackColor };
+        header.Controls.Add(new Label
+        {
+            Text = "DADOS CONHECIDOS DO MARIO",
+            AutoSize = true,
+            Location = new Point(2, 0),
+            Font = new Font("Segoe UI Semibold", 12F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(72, 220, 130)
+        });
+        header.Controls.Add(new Label
+        {
+            Text = "Fonte: gMarioStates[0] pelo mod auxiliar local • somente leitura • atualização aproximada de 4 Hz",
+            AutoSize = true,
+            Location = new Point(4, 27),
+            ForeColor = Color.FromArgb(151, 177, 158)
+        });
+        layout.Controls.Add(header, 0, 0);
+
+        var body = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            BackColor = page.BackColor,
+            Padding = new Padding(2)
+        };
+
+        body.Controls.Add(CreateTelemetryGroup("Posição", 112,
+            ("positionX", "X"),
+            ("positionY", "Y"),
+            ("positionZ", "Z")));
+
+        body.Controls.Add(CreateTelemetryGroup("Velocidade", 184,
+            ("velocityX", "Velocidade X"),
+            ("velocityY", "Velocidade Y"),
+            ("velocityZ", "Velocidade Z"),
+            ("forwardVelocity", "Forward velocity"),
+            ("slideVelocityX", "Slide X"),
+            ("slideVelocityZ", "Slide Z")));
+
+        body.Controls.Add(CreateTelemetryGroup("Ação atual", 160,
+            ("action", "Action"),
+            ("previousAction", "Previous action"),
+            ("actionState", "Action state"),
+            ("actionTimer", "Action timer"),
+            ("actionArgument", "Action argument")));
+
+        body.Controls.Add(CreateTelemetryGroup("Mundo e colisão", 208,
+            ("floorHeight", "Floor Y"),
+            ("ceilingHeight", "Ceiling Y"),
+            ("waterLevel", "Water level"),
+            ("floorAngle", "Floor angle"),
+            ("currentRoom", "Room"),
+            ("peakHeight", "Peak height"),
+            ("quicksandDepth", "Quicksand depth")));
+
+        body.Controls.Add(CreateTelemetryGroup("Estado do Mario", 232,
+            ("playerIndex", "Índice local"),
+            ("health", "Health"),
+            ("coins", "Coins"),
+            ("stars", "Stars"),
+            ("lives", "Lives"),
+            ("cap", "Cap"),
+            ("capTimer", "Cap timer"),
+            ("invincibilityTimer", "Invincibility timer")));
+
+        body.Controls.Add(CreateTelemetryGroup("Ângulos, flags e timers", 280,
+            ("faceAngleX", "Face angle X"),
+            ("faceAngleY", "Face angle Y"),
+            ("faceAngleZ", "Face angle Z"),
+            ("intendedMagnitude", "Intended magnitude"),
+            ("intendedYaw", "Intended yaw"),
+            ("flags", "Flags"),
+            ("input", "Input"),
+            ("squishTimer", "Squish timer"),
+            ("knockbackTimer", "Knockback timer"),
+            ("wallKickTimer", "Wall kick timer"),
+            ("doubleJumpTimer", "Double jump timer"),
+            ("freeze", "Frozen")));
+
+        body.Controls.Add(CreateTelemetryGroup("Outros dados", 136,
+            ("frame", "Amostra"),
+            ("terrainSoundAddend", "Terrain sound"),
+            ("collidedObjectTypes", "Collided object types")));
+
+        layout.Controls.Add(body, 0, 1);
+
+        _telemetryStatus.Dock = DockStyle.Bottom;
+        _telemetryStatus.Height = 28;
+        _telemetryStatus.TextAlign = ContentAlignment.MiddleLeft;
+        _telemetryStatus.ForeColor = Color.FromArgb(151, 177, 158);
+        _telemetryStatus.Text = "Aguardando o mod CoopDX Memory Bridge. Instale e habilite em Mods & Gamemodes.";
+        page.Controls.Add(layout);
+        page.Controls.Add(_telemetryStatus);
+        _telemetryStatus.BringToFront();
+        return page;
+    }
+
+    private GroupBox CreateTelemetryGroup(
+        string title, int height, params (string Key, string Caption)[] fields)
+    {
+        var group = new GroupBox
+        {
+            Text = title,
+            Width = 455,
+            Height = height,
+            Padding = new Padding(10),
+            Margin = new Padding(5),
+            BackColor = Color.FromArgb(15, 24, 18),
+            ForeColor = Color.FromArgb(113, 220, 145),
+            Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold)
+        };
+
+        var table = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = fields.Length,
+            BackColor = group.BackColor,
+            Padding = new Padding(2)
+        };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        for (int i = 0; i < fields.Length; i++)
+        {
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+            var caption = new Label
+            {
+                Text = fields[i].Caption + ":",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(190, 216, 198),
+                Font = new Font("Segoe UI", 8.5F)
+            };
+            var value = new Label
+            {
+                Text = "—",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Color.FromArgb(143, 232, 164),
+                Font = new Font("Consolas", 9F),
+                AutoEllipsis = true
+            };
+            _telemetryValueLabels[fields[i].Key] = value;
+            table.Controls.Add(caption, 0, i);
+            table.Controls.Add(value, 1, i);
+        }
+
+        group.Controls.Add(table);
+        return group;
+    }
+
+    private void RefreshCoopDxTelemetry()
+    {
+        string storagePath = Path.Combine(_userDataFolder, "sav", "coopdx-memory-bridge.sav");
+        if (!File.Exists(storagePath))
+        {
+            _telemetryStatus.Text =
+                "Sem telemetria. Use Atualizar mods + iniciar jogo e habilite CoopDX Memory Bridge em Mods & Gamemodes.";
+            return;
+        }
+
+        string? payload = null;
+        DateTime lastWriteUtc;
+        try
+        {
+            lastWriteUtc = File.GetLastWriteTimeUtc(storagePath);
+            using var stream = new FileStream(
+                storagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
+            {
+                string trimmed = line.Trim();
+                if (trimmed.StartsWith("telemetry=", StringComparison.Ordinal))
+                {
+                    payload = trimmed.Substring("telemetry=".Length);
+                    break;
+                }
+            }
+        }
+        catch (IOException)
+        {
+            _telemetryStatus.Text = "O arquivo de telemetria está sendo atualizado pelo jogo. Aguardando a próxima leitura...";
+            return;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            _telemetryStatus.Text = "Sem permissão para ler a telemetria em " + storagePath;
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            _telemetryStatus.Text = "Arquivo encontrado, mas ainda não há uma amostra válida. Entre em uma partida.";
+            return;
+        }
+
+        string[] values = payload.Split('|');
+        if (values.Length != 45 || !string.Equals(values[0], "CDX1", StringComparison.Ordinal))
+        {
+            _telemetryStatus.Text = "Formato de telemetria incompatível. Atualize o mod pelo Launcher e reinicie o jogo.";
+            return;
+        }
+
+        if (!uint.TryParse(values[12], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint action))
+        {
+            _telemetryStatus.Text = "A amostra contém um ID de ação inválido.";
+            return;
+        }
+        uint.TryParse(values[13], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint previousAction);
+
+        SetTelemetryValue("frame", values[1]);
+        SetTelemetryValue("playerIndex", values[2]);
+        SetTelemetryValue("positionX", TelemetryNumber(values, 3));
+        SetTelemetryValue("positionY", TelemetryNumber(values, 4));
+        SetTelemetryValue("positionZ", TelemetryNumber(values, 5));
+        SetTelemetryValue("velocityX", TelemetryNumber(values, 6));
+        SetTelemetryValue("velocityY", TelemetryNumber(values, 7));
+        SetTelemetryValue("velocityZ", TelemetryNumber(values, 8));
+        SetTelemetryValue("forwardVelocity", TelemetryNumber(values, 9));
+        SetTelemetryValue("slideVelocityX", TelemetryNumber(values, 10));
+        SetTelemetryValue("slideVelocityZ", TelemetryNumber(values, 11));
+        SetTelemetryValue("action", MarioActionNames.GetName(action) + "  (0x" + action.ToString("X8", CultureInfo.InvariantCulture) + ")");
+        SetTelemetryValue("previousAction", MarioActionNames.GetName(previousAction) + "  (0x" + previousAction.ToString("X8", CultureInfo.InvariantCulture) + ")");
+        SetTelemetryValue("actionState", values[14]);
+        SetTelemetryValue("actionTimer", values[15]);
+        SetTelemetryValue("actionArgument", values[16]);
+        SetTelemetryValue("faceAngleX", values[17]);
+        SetTelemetryValue("faceAngleY", values[18]);
+        SetTelemetryValue("faceAngleZ", values[19]);
+        SetTelemetryValue("intendedMagnitude", TelemetryNumber(values, 20));
+        SetTelemetryValue("intendedYaw", values[21]);
+        SetTelemetryValue("floorHeight", TelemetryNumber(values, 22));
+        SetTelemetryValue("ceilingHeight", TelemetryNumber(values, 23));
+        SetTelemetryValue("waterLevel", values[24]);
+        SetTelemetryValue("floorAngle", values[25]);
+        SetTelemetryValue("health", values[26]);
+        SetTelemetryValue("coins", values[27]);
+        SetTelemetryValue("stars", values[28]);
+        SetTelemetryValue("lives", values[29]);
+        SetTelemetryValue("cap", values[30]);
+        SetTelemetryValue("capTimer", values[31]);
+        SetTelemetryValue("invincibilityTimer", values[32]);
+        SetTelemetryValue("flags", FormatTelemetryHex(values[33]));
+        SetTelemetryValue("input", FormatTelemetryHex(values[34]));
+        SetTelemetryValue("squishTimer", values[35]);
+        SetTelemetryValue("knockbackTimer", values[36]);
+        SetTelemetryValue("wallKickTimer", values[37]);
+        SetTelemetryValue("doubleJumpTimer", values[38]);
+        SetTelemetryValue("currentRoom", values[39]);
+        SetTelemetryValue("freeze", values[40] == "1" ? "Sim" : "Não");
+        SetTelemetryValue("peakHeight", TelemetryNumber(values, 41));
+        SetTelemetryValue("quicksandDepth", TelemetryNumber(values, 42));
+        SetTelemetryValue("terrainSoundAddend", values[43]);
+        SetTelemetryValue("collidedObjectTypes", FormatTelemetryHex(values[44]));
+
+        TimeSpan age = DateTime.UtcNow - lastWriteUtc;
+        string freshness = age <= TimeSpan.FromSeconds(3)
+            ? "AO VIVO"
+            : "DADOS ANTIGOS — confira se o jogo está aberto e se o mod está habilitado";
+        _telemetryStatus.Text =
+            $"{freshness} • arquivo atualizado em {lastWriteUtc.ToLocalTime():HH:mm:ss} • jogador local (índice 0)";
+    }
+
+    private void SetTelemetryValue(string key, string value)
+    {
+        if (_telemetryValueLabels.TryGetValue(key, out Label? label))
+            label.Text = value;
+    }
+
+    private static string TelemetryNumber(string[] values, int index)
+    {
+        return double.TryParse(values[index], NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
+            && double.IsFinite(number)
+            ? number.ToString("0.000", CultureInfo.InvariantCulture)
+            : "—";
+    }
+
+    private static string FormatTelemetryHex(string value)
+    {
+        return uint.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint number)
+            ? "0x" + number.ToString("X8", CultureInfo.InvariantCulture)
+            : value;
     }
 
     private static TabPage NewTab(string title) => new(title)
