@@ -27,8 +27,8 @@ Launcher para Windows que inicia o executável original do SM64CoopDX e baixa os
 3. Abra `AnimTesterLauncher.exe`.
 4. Selecione a pasta onde está `sm64coopdx.exe`.
 5. Confirme a pasta AppData que o jogo realmente utiliza.
-6. Clique em **Baixar / atualizar mods do GitHub** para instalar os dois scripts antes de abrir o jogo.
-7. Clique em **Iniciar SM64CoopDX**. O Launcher baixa e verifica automaticamente as revisões fixadas do Anim-Tester e do Speedometer antes de iniciar o executável original.
+6. Clique em **Atualizar mods + iniciar jogo**. O Launcher baixa e verifica os dois scripts do GitHub; depois abre o jogo. Mesmo que o download falhe, ele inicia o SM64CoopDX e preserva as versões locais anteriores.
+7. O botão **Iniciar SM64CoopDX** inicia o jogo imediatamente, sem depender de conexão com a internet. Para carregar atualizações recém-instaladas, reinicie o jogo.
 8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** e **Speedometer** separadamente. Ao entrar na partida, o Anim-Tester aguarda a sincronização da área; o Speedometer renderiza seu HUD local.
 9. Use `/anim-test` ou `Z + D-pad Down` para iniciar a solicitação de autorização.
 10. O mod mostra uma linha pronta. Envie essa linha manualmente no chat público; os demais jogadores respondem com `!ANIMYES código` ou `!ANIMNO código`.
@@ -40,7 +40,7 @@ O painel de simulação do Launcher testa apenas o cálculo visual de aprovaçã
 A votação funciona com jogadores que usam o SM64CoopDX normal: eles não precisam instalar o Anim-Tester nem um EXE editado, pois votam com mensagens comuns do chat. O jogo não oferece uma API Lua para o launcher injetar mensagens globais automaticamente; por isso, o solicitante precisa publicar a linha exibida pelo mod. Consulte [docs/anim-tester-approval-vote.md](docs/anim-tester-approval-vote.md) para as regras completas.
 ## Speedometer independente
 
-O Speedometer aparece como um mod separado em **Mods & Gamemodes**. Seu checkbox **Enable Speedometer** controla apenas a exibição local. O script lê `gMarioStates[0].forwardVel` e desenha o valor no HUD; não registra hooks de ação, não chama `set_mario_action` e não modifica velocidade, posição ou física do Mario. O arquivo fica em [`mods/speedometer/main.lua`](mods/speedometer/main.lua).
+O Speedometer aparece como um mod separado em **Mods & Gamemodes**. Habilite-o uma vez; depois, seu HUD aparece automaticamente quando o jogador local entra em uma sala e termina a sincronização, e desaparece ao sair/desconectar. Seu checkbox **Enable Speedometer** controla apenas a exibição local. O script lê `gMarioStates[0].forwardVel` e desenha o valor no HUD; não registra hooks de ação, não chama `set_mario_action` e não modifica velocidade, posição ou física do Mario. O arquivo fica em [`mods/speedometer/main.lua`](mods/speedometer/main.lua).
 
 ## Controles do Anim-Tester
 
@@ -116,4 +116,4 @@ AnimTesterLauncher.sln
 - [Estrutura NetworkPlayer](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/network/network_player.h)
 - [Resolução do diretório de usuário no Windows](https://github.com/coop-deluxe/sm64coopdx/blob/main/src/pc/platform.c)
 
-O launcher não injeta código no processo, não altera o executável original e não tenta ocultar mods ou contornar regras de servidores. Use o mod apenas em servidores que permitam mods.
+O Launcher não injeta DLL nem altera a memória do processo. O Speedometer é ativado automaticamente na sala por um hook Lua de HUD, depois que o mod foi habilitado normalmente no jogo. Use o mod apenas em servidores que permitam mods.

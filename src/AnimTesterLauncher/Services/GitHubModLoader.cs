@@ -32,8 +32,8 @@ internal static class GitHubModLoader
             new[] { "hook_chat_command(\"anim-test\"", "HOOK_ON_HUD_RENDER", "HOOK_BEFORE_MARIO_UPDATE" }),
         new(
             "speedometer",
-            "https://raw.githubusercontent.com/Rikcat012359/AnimTesterLauncher/ce946a63f65da91666fe3f917a38f5def630aa62/mods/speedometer/main.lua",
-            "ab2a7b359732d5fcfe0d28fa0ff34df4f900f69c",
+            "https://raw.githubusercontent.com/Rikcat012359/AnimTesterLauncher/af992f4b321e6b94a9ca8a6b8483296fd91fd6b8/mods/speedometer/main.lua",
+            "b2086de31f9d6998f6c358eb29faa195db771aaf",
             "-- name: Speedometer",
             new[] { "hook_mod_menu_checkbox(", "HOOK_ON_HUD_RENDER", "gMarioStates[0].forwardVel" })
     };
@@ -42,7 +42,7 @@ internal static class GitHubModLoader
     {
         var client = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(20)
+            Timeout = TimeSpan.FromSeconds(10)
         };
         client.DefaultRequestHeaders.UserAgent.Add(
             new ProductInfoHeaderValue("SM64CoopDX-Controller", "1.0"));

@@ -134,12 +134,12 @@ public sealed class MainForm : Form
         _launchButton.ForeColor = Color.White;
         _launchButton.FlatStyle = FlatStyle.Flat;
         _launchButton.FlatAppearance.BorderSize = 0;
-        _launchButton.Click += async (_, _) => await LaunchGameAsync();
+        _launchButton.Click += (_, _) => LaunchGame();
 
-        _installButton.Text = "Baixar / atualizar mods do GitHub";
-        _installButton.Width = 230;
+        _installButton.Text = "Atualizar mods + iniciar jogo";
+        _installButton.Width = 245;
         _installButton.Height = 36;
-        _installButton.Click += async (_, _) => await UpdateModsFromGitHubAsync();
+        _installButton.Click += async (_, _) => await UpdateModsAndLaunchGameAsync();
 
         var openDataButton = new Button
         {
@@ -345,12 +345,11 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task LaunchGameAsync()
+    private void LaunchGame()
     {
         try
         {
             string gameFolder = _gameFolderText.Text.Trim();
-            string userDataFolder = _userDataFolderText.Text.Trim();
             string? executable = Sm64CoopDxPaths.FindGameExecutable(gameFolder);
 
             if (executable is null)
@@ -361,59 +360,115 @@ public sealed class MainForm : Form
                 return;
             }
 
-            if (!Sm64CoopDxPaths.IsNativeUserDataFolder(userDataFolder, out string expected))
+            GameProcessMonitor.GetStatusText(out bool isRunning);
+            if (isRunning)
+            {
+                GameProcessMonitor.TryFocus(out string focusMessage);
+                _statusLabel.Text = "SM64CoopDX já está em execução. " + focusMessage;
+                return;
+            }
+
+            // Starting the game never depends on an internet request.
+            using Process process = GameLauncher.StartOriginalGame(executable);
+            WriteLauncherLog("Game started without waiting for remote updates. PID=" + process.Id);
+            _statusLabel.Text = $"SM64CoopDX iniciado sem atualização remota.\\r\\nExecutável: {executable}\\r\\nProcesso: {process.Id}\\r\\nUse \"Atualizar mods + iniciar jogo\" para baixar as versões verificadas do GitHub antes da próxima inicialização.";
+            RefreshGameProcessStatus();
+        }
+        catch (Exception ex)
+        {
+            WriteLauncherLog("Failed to start SM64CoopDX.", ex);
+            MessageBox.Show(this, ex.Message, "Falha ao iniciar SM64CoopDX", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private async Task UpdateModsAndLaunchGameAsync()
+    {
+        string? executable = null;
+        string userDataFolder = _userDataFolderText.Text.Trim();
+
+        try
+        {
+            executable = Sm64CoopDxPaths.FindGameExecutable(_gameFolderText.Text.Trim());
+            if (executable is null)
             {
                 MessageBox.Show(this,
-                    $"A pasta escolhida não corresponde à pasta de dados que o SM64CoopDX resolve automaticamente.\n\nPasta esperada:\n{expected}\n\nSelecione essa pasta para evitar que o mod seja instalado em um diretório que o jogo não lê.",
+                    "Não encontrei sm64coopdx.exe na pasta selecionada.",
+                    "Executável não encontrado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (!Sm64CoopDxPaths.IsNativeUserDataFolder(userDataFolder, out string expected))
+            {
+                MessageBox.Show(this, $"Selecione a pasta de dados detectada pelo jogo:\\n{expected}",
                     "Pasta AppData incompatível", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
             SaveSettings();
+            _installButton.Enabled = false;
+            _launchButton.Enabled = false;
+            _statusLabel.Text = "Conectando ao GitHub e verificando Anim-Tester + Speedometer...";
+            WriteLauncherLog("Starting GitHub mod update.");
 
-            // Fetch both reviewed Lua scripts from immutable GitHub commits and verify their Git blob IDs.
-            // SM64CoopDX loads them through its normal mod loader after the player enables each mod.
-            string modStatus = await GitHubModLoader.InstallOrUpdateAllAsync(userDataFolder);
-
-            using Process process = GameLauncher.StartOriginalGame(executable);
-            _statusLabel.Text = $"SM64CoopDX iniciado.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\n{modStatus}\r\nAtive Anim-Tester e Speedometer em Mods & Gamemodes.";
-            RefreshGameProcessStatus();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Falha ao iniciar", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-    }
-
-    private async Task UpdateModsFromGitHubAsync()
-    {
-        try
-        {
-            string userDataFolder = _userDataFolderText.Text.Trim();
-            if (!Sm64CoopDxPaths.IsNativeUserDataFolder(userDataFolder, out string expected))
+            Exception? updateError = null;
+            string updateResult = string.Empty;
+            try
             {
-                MessageBox.Show(this, $"Selecione a pasta de dados detectada pelo jogo:\n{expected}",
-                    "Pasta AppData incompatível", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
+                updateResult = await GitHubModLoader.InstallOrUpdateAllAsync(userDataFolder);
+                WriteLauncherLog(updateResult);
+            }
+            catch (Exception ex)
+            {
+                updateError = ex;
+                WriteLauncherLog("GitHub mod update failed. The launcher will still start the game.", ex);
             }
 
-            _installButton.Enabled = false;
-            _statusLabel.Text = "Baixando e verificando Anim-Tester e Speedometer do GitHub...";
-            string result = await GitHubModLoader.InstallOrUpdateAllAsync(userDataFolder);
+            GameProcessMonitor.GetStatusText(out bool gameAlreadyRunning);
+            int? processId = null;
+            if (!gameAlreadyRunning)
+            {
+                using Process process = GameLauncher.StartOriginalGame(executable);
+                processId = process.Id;
+                WriteLauncherLog("Game started after update attempt. PID=" + process.Id);
+            }
+            else
+            {
+                GameProcessMonitor.TryFocus(out _);
+            }
 
-            MessageBox.Show(this,
-                result + "\r\n\r\nAbra Mods & Gamemodes no SM64CoopDX e habilite Anim-Tester e Speedometer.",
-                "Mods atualizados do GitHub", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            RefreshStatus();
+            if (updateError is not null)
+            {
+                string message = gameAlreadyRunning
+                    ? "O SM64CoopDX já estava aberto. A atualização falhou; os mods locais foram preservados.\\r\\n\\r\\n"
+                    : "O SM64CoopDX foi iniciado mesmo com a falha de atualização. Os arquivos locais anteriores foram preservados.\\r\\n\\r\\n";
+                message += "Erro ao baixar/verificar os mods: " + updateError.Message +
+                    "\\r\\n\\r\\nLog: " + GetLauncherLogPath();
+                _statusLabel.Text = message;
+                MessageBox.Show(this, message, "Atualização do GitHub falhou", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            else
+            {
+                string message = gameAlreadyRunning
+                    ? updateResult + "\\r\\n\\r\\nO jogo já estava aberto; feche e abra novamente para carregar os arquivos atualizados."
+                    : updateResult + "\\r\\n\\r\\nSM64CoopDX iniciado. Ative Speedometer e Anim-Tester em Mods & Gamemodes.";
+                if (processId.HasValue)
+                {
+                    message += "\\r\\nProcesso: " + processId.Value;
+                }
+                _statusLabel.Text = message;
+                MessageBox.Show(this, message, "Atualização concluída", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, ex.Message, "Falha ao carregar mods do GitHub", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            RefreshStatus();
+            WriteLauncherLog("Launcher could not complete update-and-start operation.", ex);
+            MessageBox.Show(this, ex.Message + "\\r\\n\\r\\nLog: " + GetLauncherLogPath(),
+                "Falha ao atualizar/iniciar", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
             RefreshStatus();
+            RefreshGameProcessStatus();
         }
     }
 
@@ -491,7 +546,7 @@ public sealed class MainForm : Form
             && GitHubModLoader.IsInstalled(userDataFolder, "speedometer");
 
         _launchButton.Enabled = exe is not null && nativeDataPath;
-        _installButton.Enabled = nativeDataPath;
+        _installButton.Enabled = nativeDataPath && exe is not null;
 
         var lines = new List<string>
         {
@@ -501,10 +556,38 @@ public sealed class MainForm : Form
             speedometerInstalled ? "Speedometer: revisão aprovada do GitHub instalada." : "Speedometer: ausente ou diferente da revisão aprovada."
         };
 
-        lines.Add("Ao iniciar, o Launcher baixa e verifica os dois mods antes de abrir o jogo.");
+        lines.Add("Iniciar SM64CoopDX não depende de internet; o botão Atualizar também inicia o jogo.");
+        lines.Add("Atualizações são registradas em %LocalAppData%\\AnimTesterLauncher\\launcher.log.");
         lines.Add("O SM64CoopDX ainda exige habilitar cada mod em Mods & Gamemodes.");
         lines.Add("O Launcher não altera a memória do processo.");
         _statusLabel.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    private static string GetLauncherLogPath()
+    {
+        string directory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "AnimTesterLauncher");
+        return Path.Combine(directory, "launcher.log");
+    }
+
+    private static void WriteLauncherLog(string message, Exception? exception = null)
+    {
+        try
+        {
+            string path = GetLauncherLogPath();
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string entry = $"[{DateTimeOffset.Now:O}] {message}";
+            if (exception is not null)
+            {
+                entry += Environment.NewLine + exception;
+            }
+            File.AppendAllText(path, entry + Environment.NewLine + Environment.NewLine);
+        }
+        catch
+        {
+            // Logging must never prevent the game or Launcher from starting.
+        }
     }
 
     private void OpenSelectedFolder(string path)

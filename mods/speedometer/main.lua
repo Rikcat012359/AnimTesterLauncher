@@ -47,12 +47,26 @@ local function get_speed(m)
 end
 
 --------------------------------------------------
+-- ROOM ACTIVATION
+-- The mod is loaded normally by SM64CoopDX, but the HUD appears only
+-- after the local player has joined and synchronized a room.
+--------------------------------------------------
+
+local function speedometer_room_is_ready()
+    local np = gNetworkPlayers and gNetworkPlayers[0]
+    return np ~= nil
+        and np.connected == true
+        and np.currLevelSyncValid == true
+        and np.currAreaSyncValid == true
+end
+
+--------------------------------------------------
 -- HUD RENDER
 --------------------------------------------------
 
 local function render_speedometer()
 
-    if not speedometer_enabled then
+    if not speedometer_enabled or not speedometer_room_is_ready() then
         return
     end
 
