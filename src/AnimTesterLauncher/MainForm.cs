@@ -575,7 +575,7 @@ public sealed class MainForm : Form
 
     private void OpenMemoryInspector()
     {
-        using var inspector = new MemoryInspectorForm();
+        using var inspector = new MemoryInspectorForm(_userDataFolderText.Text.Trim());
         inspector.ShowDialog(this);
     }
 
