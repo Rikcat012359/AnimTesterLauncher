@@ -49,6 +49,7 @@ public sealed class MainForm : Form
         _settingsFile = Path.Combine(settingsDirectory, "settings.json");
 
         BuildInterface();
+        ApplyDarkGreenTheme(this);
         LoadSettings();
         RefreshStatus();
         RefreshGameProcessStatus();
@@ -189,12 +190,21 @@ public sealed class MainForm : Form
         _focusGameButton.Enabled = false;
         _focusGameButton.Click += (_, _) => FocusGame();
 
+        var inspectButton = new Button
+        {
+            Text = "Inspecionar memória", Size = new Size(150, 28),
+            Location = new Point(515, 23), Anchor = AnchorStyles.Top | AnchorStyles.Right
+        };
+        inspectButton.Click += (_, _) => OpenMemoryInspector();
+
         group.Controls.Add(_gameProcessLabel);
         group.Controls.Add(_focusGameButton);
+        group.Controls.Add(inspectButton);
         group.Resize += (_, _) =>
         {
-            _gameProcessLabel.Width = Math.Max(250, group.ClientSize.Width - 155);
+            _gameProcessLabel.Width = Math.Max(220, group.ClientSize.Width - 330);
             _focusGameButton.Left = group.ClientSize.Width - _focusGameButton.Width - 12;
+            inspectButton.Left = group.ClientSize.Width - inspectButton.Width - _focusGameButton.Width - 22;
         };
         return group;
     }
@@ -561,6 +571,51 @@ public sealed class MainForm : Form
         lines.Add("O SM64CoopDX ainda exige habilitar cada mod em Mods & Gamemodes.");
         lines.Add("O Launcher não altera a memória do processo.");
         _statusLabel.Text = string.Join(Environment.NewLine, lines);
+    }
+
+    private void OpenMemoryInspector()
+    {
+        using var inspector = new MemoryInspectorForm();
+        inspector.ShowDialog(this);
+    }
+
+    private static void ApplyDarkGreenTheme(Control parent)
+    {
+        parent.BackColor = Color.FromArgb(10, 15, 12);
+        parent.ForeColor = Color.FromArgb(218, 235, 222);
+
+        foreach (Control control in parent.Controls)
+        {
+            switch (control)
+            {
+                case GroupBox:
+                    control.BackColor = Color.FromArgb(15, 24, 18);
+                    control.ForeColor = Color.FromArgb(113, 220, 145);
+                    break;
+                case Button button:
+                    button.BackColor = Color.FromArgb(24, 55, 35);
+                    button.ForeColor = Color.FromArgb(225, 244, 230);
+                    button.FlatStyle = FlatStyle.Flat;
+                    button.FlatAppearance.BorderColor = Color.FromArgb(48, 150, 83);
+                    button.FlatAppearance.MouseOverBackColor = Color.FromArgb(33, 83, 49);
+                    break;
+                case TextBox textBox:
+                    textBox.BackColor = Color.FromArgb(8, 16, 11);
+                    textBox.ForeColor = Color.FromArgb(220, 239, 225);
+                    break;
+                case Label label:
+                    label.ForeColor = Color.FromArgb(190, 216, 198);
+                    break;
+                case Panel:
+                case TableLayoutPanel:
+                case FlowLayoutPanel:
+                    control.BackColor = Color.FromArgb(10, 15, 12);
+                    break;
+            }
+
+            if (control.HasChildren)
+                ApplyDarkGreenTheme(control);
+        }
     }
 
     private static string GetLauncherLogPath()
