@@ -35,7 +35,7 @@ internal static class GitHubModLoader
             "https://raw.githubusercontent.com/Rikcat012359/AnimTesterLauncher/38be90aa779597ff8f2335e7da6c160062668035/mods/speedometer/main.lua",
             "b2086de31f9d6998f6c358eb29faa195db771aaf",
             "-- name: Speedometer",
-            new[] { "hook_mod_menu_checkbox(", "HOOK_ON_HUD_RENDER", "gMarioStates[0].forwardVel" })
+            new[] { "hook_mod_menu_checkbox(", "HOOK_ON_HUD_RENDER", "local m = gMarioStates[0]", "return m.forwardVel or 0" })
     };
 
     private static HttpClient CreateHttpClient()
