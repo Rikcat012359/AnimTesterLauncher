@@ -607,8 +607,6 @@ public sealed class MainForm : Form
                     label.ForeColor = Color.FromArgb(190, 216, 198);
                     break;
                 case Panel:
-                case TableLayoutPanel:
-                case FlowLayoutPanel:
                     control.BackColor = Color.FromArgb(10, 15, 12);
                     break;
             }
