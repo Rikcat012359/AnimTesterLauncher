@@ -454,7 +454,7 @@ internal sealed class MemoryInspectorForm : Form
         nextRow.Controls.Add(StyledActionsButton(scanActions, 112));
 
         _results.SelectedIndexChanged += (_, _) => UpdateScanActionStates();
-        layout.Controls.Add(nextRow, 0, 1);        layout.Controls.Add(nextRow, 0, 1);
+        layout.Controls.Add(nextRow, 0, 1);
 
         _results.Dock = DockStyle.Fill;
         _results.BackColor = Color.FromArgb(7, 12, 9);
@@ -2242,6 +2242,105 @@ internal sealed class MemoryInspectorForm : Form
         button.FlatAppearance.MouseOverBackColor = Color.FromArgb(33, 83, 49);
     }
 
+    private sealed class MemoryActionColorTable : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Color.FromArgb(17, 28, 21);
+        public override Color MenuBorder => Color.FromArgb(53, 82, 61);
+        public override Color MenuItemSelected => Color.FromArgb(35, 69, 47);
+        public override Color MenuItemBorder => Color.FromArgb(60, 112, 76);
+        public override Color MenuItemPressedGradientBegin => Color.FromArgb(31, 76, 47);
+        public override Color MenuItemPressedGradientEnd => Color.FromArgb(31, 76, 47);
+        public override Color ImageMarginGradientBegin => Color.FromArgb(17, 28, 21);
+        public override Color ImageMarginGradientMiddle => Color.FromArgb(17, 28, 21);
+        public override Color ImageMarginGradientEnd => Color.FromArgb(17, 28, 21);
+    }
+
+    private static ContextMenuStrip CreateActionsMenu(string heading)
+    {
+        var menu = new ContextMenuStrip
+        {
+            BackColor = Color.FromArgb(17, 28, 21),
+            ForeColor = Color.FromArgb(224, 240, 227),
+            Padding = new Padding(6),
+            ShowImageMargin = false,
+            Font = new Font("Segoe UI", 9F),
+            Renderer = new ToolStripProfessionalRenderer(new MemoryActionColorTable())
+        };
+        menu.Items.Add(new ToolStripLabel(heading)
+        {
+            ForeColor = Color.FromArgb(116, 222, 151),
+            Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
+            Padding = new Padding(9, 5, 9, 7)
+        });
+        menu.Items.Add(new ToolStripSeparator());
+        return menu;
+    }
+
+    private static ToolStripMenuItem AddActionMenuItem(
+        ContextMenuStrip menu, string text, EventHandler onClick, bool enabled = true)
+    {
+        var item = new ToolStripMenuItem(text)
+        {
+            Enabled = enabled,
+            ForeColor = Color.FromArgb(224, 240, 227),
+            Padding = new Padding(10, 7, 10, 7),
+            Font = new Font("Segoe UI", 9F)
+        };
+        item.Click += onClick;
+        menu.Items.Add(item);
+        return item;
+    }
+
+    private static Button StyledActionsButton(ContextMenuStrip menu, int width = 104)
+    {
+        var button = StyledButton("Ações  ▾", width);
+        button.Font = new Font("Segoe UI Semibold", 8.5F, FontStyle.Bold);
+        button.Height = 32;
+        button.ContextMenuStrip = menu;
+        button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
+        return button;
+    }
+
+    private void UpdateMemoryModeUi()
+    {
+        if (_editMemoryModeAction is not null)
+        {
+            _editMemoryModeAction.Enabled = _allowMemoryEdits.Enabled;
+            if (_editMemoryModeAction.Checked != _allowMemoryEdits.Checked)
+                _editMemoryModeAction.Checked = _allowMemoryEdits.Checked;
+        }
+
+        if (_selectedPid <= 0 || _processHandle == IntPtr.Zero)
+        {
+            _memoryModeIndicator.Text = "SEM PROCESSO";
+            _memoryModeIndicator.ForeColor = Color.FromArgb(170, 181, 174);
+            _memoryModeIndicator.BackColor = Color.FromArgb(28, 38, 31);
+        }
+        else if (_allowMemoryEdits.Checked)
+        {
+            _memoryModeIndicator.Text = "EDIÇÃO ATIVA";
+            _memoryModeIndicator.ForeColor = Color.FromArgb(255, 213, 151);
+            _memoryModeIndicator.BackColor = Color.FromArgb(71, 52, 27);
+        }
+        else
+        {
+            _memoryModeIndicator.Text = "SOMENTE LEITURA";
+            _memoryModeIndicator.ForeColor = Color.FromArgb(145, 224, 171);
+            _memoryModeIndicator.BackColor = Color.FromArgb(24, 58, 38);
+        }
+    }
+
+    private void UpdateScanActionStates()
+    {
+        bool available = !_scanInProgress;
+        _firstScanAction.Enabled = available;
+        _newScanAction.Enabled = available;
+        _nextScanAction.Enabled = available && _candidates.Count > 0;
+        _editSelectedScanResultAction.Enabled = available
+            && _results.SelectedItem is ScanResult
+            && _allowMemoryEdits.Checked;
+    }
+
     private static void StyleControl(Control control)
     {
         control.BackColor = Color.FromArgb(8, 16, 11);
@@ -2829,17 +2928,15 @@ internal sealed class MemoryInspectorForm : Form
             || _nextScanMode.SelectedIndex == 7 || _nextScanMode.SelectedIndex == 8
             || _nextScanMode.SelectedIndex == 9);
         _nextScanValueTo.Enabled = enabled && _nextScanMode.SelectedIndex == 9;
-        _firstScan.Enabled = enabled;
-        _newScan.Enabled = enabled;
-        _nextScan.Enabled = enabled && _candidates.Count > 0;
+        UpdateScanActionStates();
     }
 
     private void ResetScan()
     {
         _candidates.Clear();
         _results.Items.Clear();
-        _nextScan.Enabled = false;
         _scanStatus.Text = "Varredura limpa. Escolha o tipo e o modo da primeira varredura.";
+        UpdateScanActionStates();
     }
 
     private uint GetRequestedProcessAccess()
@@ -2914,9 +3011,20 @@ internal sealed class MemoryInspectorForm : Form
         }
 
         _allowMemoryEdits.Enabled = _processHandle != IntPtr.Zero;
+        UpdateMemoryModeUi();
     }
 
     private void TryEditByteAtPosition(Point location)
+    {
+        TryEditByteAtCharIndex(_memoryText.GetCharIndexFromPosition(location));
+    }
+
+    private void TryEditSelectedMemoryByte()
+    {
+        TryEditByteAtCharIndex(_memoryText.SelectionStart);
+    }
+
+    private void TryEditByteAtCharIndex(int charIndex)
     {
         if (!_allowMemoryEdits.Checked || _processHandle == IntPtr.Zero)
         {
@@ -2924,7 +3032,6 @@ internal sealed class MemoryInspectorForm : Form
             return;
         }
 
-        int charIndex = _memoryText.GetCharIndexFromPosition(location);
         int lineNumber = _memoryText.GetLineFromCharIndex(charIndex);
         int lineStart = _memoryText.GetFirstCharIndexFromLine(lineNumber);
         if (lineStart < 0)
@@ -3158,7 +3265,47 @@ internal sealed class MemoryInspectorForm : Form
             output.AppendLine("|");
         }
         _memoryText.Text = output.ToString();
+        ApplyMemoryDumpColors();
         _status.Text = $"Lidos {actual} de {requested} bytes em 0x{address:X}.";
+    }
+
+    private void ApplyMemoryDumpColors()
+    {
+        int oldSelectionStart = _memoryText.SelectionStart;
+        int oldSelectionLength = _memoryText.SelectionLength;
+        string[] lines = _memoryText.Lines;
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            int lineStart = _memoryText.GetFirstCharIndexFromLine(i);
+            if (lineStart < 0 || line.Length == 0)
+                continue;
+
+            int addressLength = Math.Min(16, line.Length);
+            _memoryText.Select(lineStart, addressLength);
+            _memoryText.SelectionColor = Color.FromArgb(126, 165, 205);
+
+            int firstSeparator = line.IndexOf('|');
+            int lastSeparator = line.LastIndexOf('|');
+            if (firstSeparator >= 18)
+            {
+                _memoryText.Select(lineStart + 18, firstSeparator - 18);
+                _memoryText.SelectionColor = Color.FromArgb(133, 222, 157);
+            }
+
+            if (lastSeparator > firstSeparator && firstSeparator >= 0)
+            {
+                _memoryText.Select(lineStart + firstSeparator + 1,
+                    lastSeparator - firstSeparator - 1);
+                _memoryText.SelectionColor = Color.FromArgb(191, 201, 174);
+            }
+        }
+
+        int safeStart = Math.Min(oldSelectionStart, _memoryText.TextLength);
+        int safeLength = Math.Min(oldSelectionLength,
+            Math.Max(0, _memoryText.TextLength - safeStart));
+        _memoryText.Select(safeStart, safeLength);
     }
 
     private void CloseProcessHandle()
