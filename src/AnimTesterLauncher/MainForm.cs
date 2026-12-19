@@ -572,7 +572,7 @@ public sealed class MainForm : Form
         lines.Add("Iniciar SM64CoopDX não depende de internet; o botão Atualizar também inicia o jogo.");
         lines.Add("Atualizações são registradas em %LocalAppData%\\AnimTesterLauncher\\launcher.log.");
         lines.Add("O SM64CoopDX ainda exige habilitar cada mod em Mods & Gamemodes.");
-        lines.Add("O Launcher não altera a memória do processo.");
+        lines.Add("O inspetor só grava na memória quando Permitir edição está ativo e cada gravação é confirmada.");
         _statusLabel.Text = string.Join(Environment.NewLine, lines);
     }
 
