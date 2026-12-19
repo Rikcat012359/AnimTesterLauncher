@@ -171,11 +171,17 @@ internal sealed class MemoryInspectorForm : Form
     private readonly Dictionary<string, Button> _telemetryLocateButtons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _telemetryRawValues = new(StringComparer.Ordinal);
     private readonly ToolTip _telemetryToolTip = new();
+    private readonly CheckBox _telemetryDirectRead = new();
+    private readonly Label _telemetryAddressCount = new();
+    private readonly Dictionary<string, SavedTelemetryAddress> _savedTelemetryAddresses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ulong> _resolvedTelemetryAddresses = new(StringComparer.Ordinal);
     private long _telemetryFrame = -1;
     private DateTime _telemetryLastWriteUtc = DateTime.MinValue;
     private bool _telemetryLocateInProgress;
+    private bool _updatingDirectTelemetryToggle;
     private string _telemetryLocateStatus = "";
-    private string TelemetryAddressFilePath => Path.Combine(_userDataFolder, "sav", "coopdx-variable-addresses.json");
+    private string TelemetryAddressFilePath => Path.Combine(_userDataFolder, "coopdx-variable-addresses.json");
+    private string LegacyTelemetryAddressFilePath => Path.Combine(_userDataFolder, "sav", "coopdx-variable-addresses.json");
 
     public MemoryInspectorForm(string userDataFolder)
     {
@@ -552,11 +558,41 @@ internal sealed class MemoryInspectorForm : Form
         });
         header.Controls.Add(new Label
         {
-            Text = "Fonte: gMarioStates[0] pelo mod auxiliar local • somente leitura • amostra a cada 15 quadros",
+            Text = "Fonte inicial: gMarioStates[0] • leitura de telemetria ou memória direta",
             AutoSize = true,
             Location = new Point(4, 27),
             ForeColor = Color.FromArgb(151, 177, 158)
         });
+
+        _telemetryDirectRead.Text = "Ler diretamente da memória";
+        _telemetryDirectRead.AutoSize = true;
+        _telemetryDirectRead.Location = new Point(805, 3);
+        _telemetryDirectRead.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _telemetryDirectRead.ForeColor = Color.FromArgb(143, 232, 164);
+        _telemetryDirectRead.BackColor = header.BackColor;
+        _telemetryDirectRead.Enabled = false;
+        _telemetryToolTip.SetToolTip(_telemetryDirectRead,
+            "Ativa a leitura direta dos endereços confirmados no processo. Requer todos os campos nativos salvos.");
+        _telemetryDirectRead.CheckedChanged += (_, _) =>
+        {
+            if (_updatingDirectTelemetryToggle)
+                return;
+            _telemetryLocateStatus = _telemetryDirectRead.Checked
+                ? "Leitura direta ativa; os valores agora vêm do processo."
+                : "Leitura pelo arquivo de telemetria do mod.";
+            if (_tabs.SelectedIndex == 3)
+                RefreshCoopDxTelemetry();
+        };
+        header.Controls.Add(_telemetryDirectRead);
+
+        _telemetryAddressCount.AutoSize = false;
+        _telemetryAddressCount.Size = new Size(350, 22);
+        _telemetryAddressCount.Location = new Point(805, 29);
+        _telemetryAddressCount.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _telemetryAddressCount.TextAlign = ContentAlignment.MiddleRight;
+        _telemetryAddressCount.ForeColor = Color.FromArgb(151, 177, 158);
+        _telemetryAddressCount.Font = new Font("Segoe UI", 8F);
+        header.Controls.Add(_telemetryAddressCount);
         layout.Controls.Add(header, 0, 0);
 
         var body = new FlowLayoutPanel
@@ -720,6 +756,12 @@ internal sealed class MemoryInspectorForm : Form
 
     private void RefreshCoopDxTelemetry()
     {
+        if (_telemetryDirectRead.Checked)
+        {
+            RefreshCoopDxDirectMemory();
+            return;
+        }
+
         string storagePath = Path.Combine(_userDataFolder, "sav", "coopdx-memory-bridge.sav");
         if (!File.Exists(storagePath))
         {
@@ -1194,31 +1236,217 @@ internal sealed class MemoryInspectorForm : Form
         return confirmed;
     }
 
+    private List<SavedTelemetryAddress> ReadSavedTelemetryAddressFile()
+    {
+        string sourcePath = File.Exists(TelemetryAddressFilePath)
+            ? TelemetryAddressFilePath
+            : LegacyTelemetryAddressFilePath;
+        if (!File.Exists(sourcePath))
+            return new List<SavedTelemetryAddress>();
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<SavedTelemetryAddress>>(File.ReadAllText(sourcePath))
+                ?? new List<SavedTelemetryAddress>();
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidDataException(
+                "O arquivo de endereços salvos está inválido. Ele foi preservado e não será sobrescrito.", ex);
+        }
+    }
+
+    private Dictionary<string, ulong> ResolveSavedTelemetryAddresses(
+        List<SavedTelemetryAddress> saved, int processId)
+    {
+        var resolved = new Dictionary<string, ulong>(StringComparer.Ordinal);
+        var byKey = new Dictionary<string, SavedTelemetryAddress>(StringComparer.Ordinal);
+        foreach (SavedTelemetryAddress entry in saved)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Key))
+                byKey[entry.Key] = entry;
+        }
+
+        var moduleBases = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            foreach (ProcessModule module in process.Modules)
+            {
+                if (!string.IsNullOrWhiteSpace(module.ModuleName))
+                    moduleBases[module.ModuleName] = unchecked((ulong)module.BaseAddress.ToInt64());
+            }
+        }
+        catch
+        {
+            // Same-process absolute addresses may still be usable when module enumeration is unavailable.
+        }
+
+        foreach (var definition in TelemetryFieldDefinitions)
+        {
+            if (!byKey.TryGetValue(definition.Key, out SavedTelemetryAddress? entry)
+                || !string.Equals(entry.StorageType, GetTelemetryStorageName(definition.Value.StorageType),
+                    StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (entry.ProcessId == processId)
+            {
+                string rawAddress = entry.Address.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    ? entry.Address[2..] : entry.Address;
+                if (ulong.TryParse(rawAddress, NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture, out ulong absoluteAddress))
+                    resolved[definition.Key] = absoluteAddress;
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(entry.ModuleName)
+                || string.IsNullOrWhiteSpace(entry.ModuleOffset)
+                || !moduleBases.TryGetValue(entry.ModuleName, out ulong moduleBase))
+                continue;
+
+            string rawOffset = entry.ModuleOffset.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? entry.ModuleOffset[2..] : entry.ModuleOffset;
+            if (ulong.TryParse(rawOffset, NumberStyles.HexNumber,
+                CultureInfo.InvariantCulture, out ulong moduleOffset)
+                && moduleBase <= ulong.MaxValue - moduleOffset)
+                resolved[definition.Key] = moduleBase + moduleOffset;
+        }
+
+        return resolved;
+    }
+
+    private void RefreshDirectTelemetryAvailability()
+    {
+        _savedTelemetryAddresses.Clear();
+        _resolvedTelemetryAddresses.Clear();
+        int savedCount = 0;
+
+        try
+        {
+            if (_processHandle != IntPtr.Zero && _selectedPid > 0)
+            {
+                List<SavedTelemetryAddress> saved = ReadSavedTelemetryAddressFile();
+                foreach (SavedTelemetryAddress entry in saved)
+                {
+                    if (!string.IsNullOrWhiteSpace(entry.Key))
+                        _savedTelemetryAddresses[entry.Key] = entry;
+                }
+
+                Dictionary<string, ulong> resolved =
+                    ResolveSavedTelemetryAddresses(saved, _selectedPid);
+                foreach (var entry in resolved)
+                    _resolvedTelemetryAddresses[entry.Key] = entry.Value;
+                savedCount = _resolvedTelemetryAddresses.Count;
+            }
+        }
+        catch (Exception ex)
+        {
+            _telemetryLocateStatus = "Não foi possível carregar os endereços: " + ex.Message;
+        }
+
+        bool allSaved = savedCount == TelemetryFieldDefinitions.Count;
+        _telemetryAddressCount.Text =
+            $"Endereços prontos para este processo: {savedCount}/{TelemetryFieldDefinitions.Count}";
+        _telemetryDirectRead.Enabled = allSaved && _processHandle != IntPtr.Zero
+            && !_telemetryLocateInProgress;
+
+        if (_telemetryDirectRead.Checked && !_telemetryDirectRead.Enabled)
+        {
+            _updatingDirectTelemetryToggle = true;
+            _telemetryDirectRead.Checked = false;
+            _updatingDirectTelemetryToggle = false;
+            _telemetryLocateStatus =
+                "A leitura direta foi desativada porque faltam endereços válidos para este processo.";
+        }
+    }
+
+    private void RefreshCoopDxDirectMemory()
+    {
+        if (_processHandle == IntPtr.Zero || _selectedPid <= 0)
+        {
+            _telemetryStatus.Text = "Conecte ao processo SM64CoopDX para ler a memória diretamente.";
+            return;
+        }
+
+        int readCount = 0;
+        int failedCount = 0;
+        foreach (var definition in TelemetryFieldDefinitions)
+        {
+            if (!_resolvedTelemetryAddresses.TryGetValue(definition.Key, out ulong address))
+            {
+                failedCount++;
+                SetTelemetryValue(definition.Key, "—");
+                continue;
+            }
+
+            int width = GetTelemetryWidth(definition.Value.StorageType);
+            var bytes = new byte[width];
+            bool ok = ReadProcessMemory(_processHandle,
+                new IntPtr(unchecked((long)address)),
+                bytes, (UIntPtr)width, out UIntPtr bytesRead);
+            if (!ok || bytesRead.ToUInt64() != (ulong)width)
+            {
+                failedCount++;
+                SetTelemetryValue(definition.Key, "—");
+                continue;
+            }
+
+            readCount++;
+            string value = FormatDirectTelemetryValue(definition.Key,
+                definition.Value.StorageType, bytes);
+            SetTelemetryValue(definition.Key, value);
+            if (_telemetryValueLabels.TryGetValue(definition.Key, out Label? label))
+                _telemetryToolTip.SetToolTip(label, $"Endereço: 0x{address:X16}");
+            if (_telemetryLocateButtons.TryGetValue(definition.Key, out Button? locateButton))
+                _telemetryToolTip.SetToolTip(locateButton, $"Endereço atual: 0x{address:X16}");
+        }
+
+        SetTelemetryValue("frame", "Memória direta");
+        string failureText = failedCount == 0 ? "" : $" • {failedCount} leitura(s) falharam";
+        _telemetryStatus.Text =
+            $"LEITURA DIRETA • PID {_selectedPid} • {readCount}/{TelemetryFieldDefinitions.Count} variáveis lidas{failureText}";
+    }
+
+    private static string FormatDirectTelemetryValue(
+        string key, TelemetryStorageType storageType, byte[] bytes)
+    {
+        switch (storageType)
+        {
+            case TelemetryStorageType.Float32:
+                float single = BitConverter.ToSingle(bytes, 0);
+                return float.IsFinite(single)
+                    ? single.ToString("0.000", CultureInfo.InvariantCulture) : "—";
+            case TelemetryStorageType.UInt32:
+                uint unsigned32 = BitConverter.ToUInt32(bytes, 0);
+                if (key == "action" || key == "previousAction")
+                    return MarioActionNames.GetName(unsigned32) + "  (0x"
+                        + unsigned32.ToString("X8", CultureInfo.InvariantCulture) + ")";
+                return key == "flags" || key == "input" || key == "collidedObjectTypes"
+                    ? "0x" + unsigned32.ToString("X8", CultureInfo.InvariantCulture)
+                    : unsigned32.ToString(CultureInfo.InvariantCulture);
+            case TelemetryStorageType.UInt16:
+                return BitConverter.ToUInt16(bytes, 0).ToString(CultureInfo.InvariantCulture);
+            case TelemetryStorageType.Int16:
+                return BitConverter.ToInt16(bytes, 0).ToString(CultureInfo.InvariantCulture);
+            case TelemetryStorageType.UInt8:
+                byte unsigned8 = bytes[0];
+                return key == "freeze" ? (unsigned8 == 1 ? "Sim" : "Não")
+                    : unsigned8.ToString(CultureInfo.InvariantCulture);
+            case TelemetryStorageType.Int8:
+                return unchecked((sbyte)bytes[0]).ToString(CultureInfo.InvariantCulture);
+            default:
+                return "—";
+        }
+    }
+
     private string SaveTelemetryAddress(
         string key, string caption, ulong address, string value,
         TelemetryStorageType storageType, int processId)
     {
         string path = TelemetryAddressFilePath;
-        string? directory = Path.GetDirectoryName(path);
-        if (string.IsNullOrWhiteSpace(directory))
-            throw new InvalidOperationException("Não foi possível determinar a pasta para salvar os endereços.");
-        Directory.CreateDirectory(directory);
+        Directory.CreateDirectory(_userDataFolder);
 
-        var saved = new List<SavedTelemetryAddress>();
-        if (File.Exists(path))
-        {
-            try
-            {
-                saved = JsonSerializer.Deserialize<List<SavedTelemetryAddress>>(File.ReadAllText(path))
-                    ?? new List<SavedTelemetryAddress>();
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidDataException(
-                    "O arquivo de endereços existente está inválido; ele foi preservado e não foi sobrescrito.", ex);
-            }
-        }
-
+        List<SavedTelemetryAddress> saved = ReadSavedTelemetryAddressFile();
         (string moduleName, string moduleOffset) = FindContainingModule(processId, address);
         saved.RemoveAll(item => string.Equals(item.Key, key, StringComparison.Ordinal));
         saved.Add(new SavedTelemetryAddress(
@@ -1226,6 +1454,7 @@ internal sealed class MemoryInspectorForm : Form
             processId, "sm64coopdx.exe", DateTime.UtcNow, moduleName, moduleOffset));
         File.WriteAllText(path, JsonSerializer.Serialize(saved,
             new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        RefreshDirectTelemetryAvailability();
         return path;
     }
 
@@ -1353,6 +1582,7 @@ internal sealed class MemoryInspectorForm : Form
         }
         _processHandle = OpenProcess(GetRequestedProcessAccess(), false, item.Id);
         _allowMemoryEdits.Enabled = _processHandle != IntPtr.Zero;
+        RefreshDirectTelemetryAvailability();
         _regions.Items.Clear();
         _knownRegions.Clear();
         _memoryText.Clear();
