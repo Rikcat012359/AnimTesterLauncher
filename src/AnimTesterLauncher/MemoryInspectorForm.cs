@@ -1863,6 +1863,25 @@ internal sealed class MemoryInspectorForm : Form
             return;
         }
 
+        if (_savedTelemetryValues.TryGetValue(key, out SavedTelemetryValue? previousSaved))
+        {
+            _savedTelemetryValues[key] = previousSaved with
+            {
+                Value = writtenValue,
+                SavedAtUtc = DateTime.UtcNow
+            };
+            try
+            {
+                PersistSavedTelemetryValues();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this,
+                    "O valor foi aplicado e será congelado, mas não foi possível atualizar o arquivo de salvos.\\n" + ex.Message,
+                    "Aviso ao atualizar salvo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
         _frozenTelemetryValues[key] = new FrozenTelemetryValue(
             key, caption, address, frozenBytes, _selectedPid, writtenValue);
         _freezeTimer.Start();
