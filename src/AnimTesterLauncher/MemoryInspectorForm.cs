@@ -1072,7 +1072,9 @@ internal sealed class MemoryInspectorForm : Form
 
             _telemetryLastReadBytes.Clear();
             _telemetryLastChangedUtc.Clear();
-            _telemetryMappedBaseAddress = _telemetryMarioStateBaseAddress;
+            _telemetryMappedBaseAddress = mapped.Count == TelemetryFieldDefinitions.Count
+                ? _telemetryMarioStateBaseAddress
+                : 0;
             RefreshDirectTelemetryAvailability();
             _telemetryLocateStatus =
                 $"Endereços obtidos diretamente pelo Lua: {mapped.Count}/{TelemetryFieldDefinitions.Count}.";
