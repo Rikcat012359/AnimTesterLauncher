@@ -211,8 +211,8 @@ public sealed class MainForm : Form
         _viewDataButton.Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
         _viewDataButton.Click += (_, _) => OpenMemoryInspector();
 
-        _importLuaButton.Text = "Importar código Lua";
-        _importLuaButton.Size = new Size(165, 32);
+        _importLuaButton.Text = "Executar Lua no jogo";
+        _importLuaButton.Size = new Size(185, 32);
         _importLuaButton.Location = new Point(0, 22);
         _importLuaButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _importLuaButton.Click += (_, _) => ImportLuaCode();
@@ -496,12 +496,12 @@ public sealed class MainForm : Form
             && GitHubModLoader.IsInstalled(userDataFolder, "speedometer");
         bool memoryBridgeInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
             && GitHubModLoader.IsInstalled(userDataFolder, "coopdx-memory-bridge");
-        bool importedLuaInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
-            && File.Exists(Path.Combine(userDataFolder, "mods", "launcher-imported-test", "main.lua"));
+        bool nativeLuaExecution = exe is not null
+            && LuaRuntimeExecutor.SupportsNativeFileExecution(exe);
 
         _launchButton.Enabled = exe is not null && nativeDataPath;
         _installButton.Enabled = nativeDataPath && exe is not null;
-        _importLuaButton.Enabled = nativeDataPath;
+        _importLuaButton.Enabled = exe is not null;
 
         var lines = new List<string>
         {
@@ -510,12 +510,15 @@ public sealed class MainForm : Form
             animTesterInstalled ? "Anim-Tester: revisão aprovada do GitHub instalada." : "Anim-Tester: ausente ou diferente da revisão aprovada.",
             speedometerInstalled ? "Speedometer: revisão aprovada do GitHub instalada." : "Speedometer: ausente ou diferente da revisão aprovada.",
             memoryBridgeInstalled ? "CoopDX Memory Bridge: telemetria pronta para o inspetor." : "CoopDX Memory Bridge: será instalado pelo botão de atualização.",
-            importedLuaInstalled ? "Código Lua de teste: instalado em mods/launcher-imported-test." : "Código Lua de teste: nenhum script importado."
+            nativeLuaExecution
+                ? "Execução Lua nativa: /luaf detectado neste EXE (build DEVELOPMENT)."
+                : "Execução Lua nativa: /luaf não encontrado; este EXE precisa ser compilado com DEVELOPMENT=1."
         };
 
+        lines.Add("Executar Lua prepara um arquivo temporário fora de mods/ e copia o comando interno /luaf.");
         lines.Add("Iniciar SM64CoopDX não depende de internet; o botão Atualizar também inicia o jogo.");
         lines.Add("Atualizações são registradas em %LocalAppData%\\AnimTesterLauncher\\launcher.log.");
-        lines.Add("O SM64CoopDX ainda exige habilitar cada mod em Mods & Gamemodes.");
+        lines.Add("Mods completos continuam sendo carregados normalmente por Mods & Gamemodes.");
         lines.Add("O inspetor só grava na memória quando Permitir edição está ativo e cada gravação é confirmada.");
         _statusLabel.Text = string.Join(Environment.NewLine, lines);
     }
@@ -528,12 +531,24 @@ public sealed class MainForm : Form
 
     private void ImportLuaCode()
     {
-        string userDataFolder = _userDataFolderText.Text.Trim();
-        if (!Sm64CoopDxPaths.IsNativeUserDataFolder(userDataFolder, out string expectedFolder))
+        string? executablePath = Sm64CoopDxPaths.FindGameExecutable(_gameFolderText.Text.Trim());
+        if (executablePath is null)
         {
-            MessageBox.Show(this,
-                "Selecione a pasta de dados que o SM64CoopDX realmente utiliza:\r\n" + expectedFolder,
-                "Pasta AppData incompatível", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, "Selecione a pasta que contém sm64coopdx.exe.",
+                "Executável não encontrado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!LuaRuntimeExecutor.SupportsNativeFileExecution(executablePath))
+        {
+            const string unavailableMessage =
+                "Este sm64coopdx.exe não contém o comando interno /luaf.\\r\\n\\r\\n" +
+                "O código-fonte do SM64CoopDX coloca /lua e /luaf dentro de #ifdef DEVELOPMENT. " +
+                "O Makefile padrão usa DEVELOPMENT=0; por isso, o executável comum de Release não oferece essa execução direta.\\r\\n\\r\\n" +
+                "Para executar Lua sem criar um mod separado, é necessário usar um SM64CoopDX compilado com DEVELOPMENT=1 (o alvo 'make dev' do projeto).\\r\\n\\r\\n" +
+                "Nenhum arquivo foi instalado em mods/ e o Launcher não vai criar um mod-reserva como alternativa.";
+            MessageBox.Show(this, unavailableMessage, "Execução Lua nativa indisponível",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
@@ -549,9 +564,9 @@ public sealed class MainForm : Form
             return;
         }
 
-        if (source.IndexOf('\0') >= 0)
+        if (source.IndexOf('\\0') >= 0)
         {
-            MessageBox.Show(this, "O script contém caracteres nulos e não pode ser instalado.",
+            MessageBox.Show(this, "O script contém caracteres nulos e não pode ser executado.",
                 "Arquivo inválido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -566,132 +581,62 @@ public sealed class MainForm : Form
         }
 
         const string safetyWarning =
-            "Você está prestes a instalar um script Lua no carregador normal de mods do SM64CoopDX.\r\n\r\n" +
-            "Scripts podem alterar o comportamento do jogo, causar travamentos ou afetar uma partida. " +
-            "O Launcher NÃO audita o código, não garante que ele seja seguro e não verifica se a lógica está correta.\r\n\r\n" +
-            "Use apenas código próprio ou revisado por uma fonte confiável. Faça o primeiro teste em uma partida local/offline. " +
-            "Não use scripts desconhecidos para interferir em partidas públicas, permissões ou votações.\r\n\r\n" +
-            "O arquivo será instalado como um mod separado. O jogo precisa carregá-lo por Mods & Gamemodes; " +
-            "esta versão do Launcher não injeta nem executa Lua instantaneamente em uma partida já aberta.\r\n\r\n" +
-            "Deseja continuar?";
-        if (MessageBox.Show(this, safetyWarning, "Aviso: código Lua externo",
+            "O Launcher vai preparar o script para execução pelo comando nativo /luaf do SM64CoopDX.\\r\\n\\r\\n" +
+            "O código será executado no estado Lua real da instância atual do jogo, fora do carregador normal de mods. " +
+            "Ele não será listado em Mods & Gamemodes e não será enviado aos outros jogadores.\\r\\n\\r\\n" +
+            "A execução direta usa o contexto Lua global, não o ambiente isolado de um mod. Scripts que dependem de contexto próprio de mod, " +
+            "de require/ModFS ou de funções que exigem um mod ativo podem não funcionar como um mod completo.\\r\\n\\r\\n" +
+            "Código Lua pode alterar a partida, causar erros ou travar o jogo. O Launcher não audita o conteúdo. " +
+            "Use apenas código próprio ou revisado, teste em sala privada e obtenha autorização dos participantes antes de usar em multiplayer.\\r\\n\\r\\n" +
+            "Depois, abra o chat dentro do jogo, cole o comando copiado com Ctrl+V e pressione Enter. Deseja continuar?";
+        if (MessageBox.Show(this, safetyWarning, "Aviso: execução Lua no jogo",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return;
 
-        string modsRoot = Path.GetFullPath(Path.Combine(userDataFolder, "mods"));
-        string destinationDirectory = Path.GetFullPath(Path.Combine(modsRoot, "launcher-imported-test"));
-        string relativeDestination = Path.GetRelativePath(modsRoot, destinationDirectory);
-        if (Path.IsPathRooted(relativeDestination)
-            || relativeDestination == ".."
-            || relativeDestination.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-        {
-            MessageBox.Show(this, "O destino do mod não passou na validação de caminho.",
-                "Destino inválido", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return;
-        }
-
-        string destinationPath = Path.Combine(destinationDirectory, "main.lua");
-        string backupPath = string.Empty;
         try
         {
-            Directory.CreateDirectory(destinationDirectory);
-
-            if (File.Exists(destinationPath))
-            {
-                DialogResult overwrite = MessageBox.Show(this,
-                    "Já existe um script importado anteriormente. Deseja substituí-lo?\r\n\r\n" +
-                    "A versão atual será guardada em uma pasta de backup do Launcher.",
-                    "Substituir script importado", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                    MessageBoxDefaultButton.Button2);
-                if (overwrite != DialogResult.Yes)
-                    return;
-
-                string backupDirectory = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "AnimTesterLauncher", "backups");
-                Directory.CreateDirectory(backupDirectory);
-                backupPath = Path.Combine(backupDirectory,
-                    "launcher-imported-test-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".lua");
-                File.Copy(destinationPath, backupPath, overwrite: false);
-            }
-
-            string installedSource = EnsureLuaModMetadata(source);
-            string temporaryPath = destinationPath + ".tmp";
+            PreparedLuaScript prepared = LuaRuntimeExecutor.Prepare(source);
+            bool commandCopied = false;
             try
             {
-                File.WriteAllText(temporaryPath, installedSource, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.Move(temporaryPath, destinationPath, overwrite: true);
+                Clipboard.SetText(prepared.ChatCommand);
+                commandCopied = true;
             }
-            finally
+            catch (Exception clipboardException)
             {
-                if (File.Exists(temporaryPath))
-                    File.Delete(temporaryPath);
+                WriteLauncherLog("Could not copy the native Lua command to the clipboard.", clipboardException);
             }
 
-            string modName = GetLuaModDisplayName(installedSource);
             GameProcessMonitor.GetStatusText(out bool gameIsRunning);
             string message =
-                "Script instalado com sucesso.\r\n\r\n" +
-                "Mod: " + modName + "\r\n" +
-                "Destino: " + destinationPath + "\r\n";
-            if (!string.IsNullOrWhiteSpace(backupPath))
-                message += "Backup anterior: " + backupPath + "\r\n";
+                "Script preparado para execução nativa.\\r\\n\\r\\n" +
+                "Arquivo temporário: " + prepared.FilePath + "\\r\\n" +
+                (commandCopied ? "Comando /luaf copiado para a área de transferência.\\r\\n" : "Não foi possível copiar automaticamente o comando.\\r\\n") +
+                "Comando: " + prepared.ChatCommand + "\\r\\n\\r\\n";
 
             if (gameIsRunning)
             {
-                message += "\r\nO SM64CoopDX já está aberto. Feche e reabra o jogo para carregar a versão importada. " +
-                    "Depois, habilite o mod em Mods & Gamemodes.";
+                message += "O SM64CoopDX está em execução. Volte ao jogo, abra o chat, cole o comando com Ctrl+V e pressione Enter. " +
+                    "O código será executado na sessão atual.";
             }
             else
             {
-                message += "\r\nAbra o SM64CoopDX e habilite o mod em Mods & Gamemodes para carregá-lo.";
+                message += "Inicie o sm64coopdx.exe de desenvolvimento selecionado. No jogo, abra o chat, cole o comando e pressione Enter.";
             }
 
-            _statusLabel.Text = "Script Lua de teste instalado: " + modName +
-                ". O carregamento é feito pelo menu Mods & Gamemodes.";
-            MessageBox.Show(this, message, "Script Lua instalado",
+            _statusLabel.Text = "Script Lua preparado fora de mods/. Cole o comando /luaf no chat do jogo.";
+            MessageBox.Show(this, message, "Lua pronto para execução",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             RefreshStatus();
             RefreshGameProcessStatus();
         }
         catch (Exception ex)
         {
-            WriteLauncherLog("Could not install imported Lua test mod.", ex);
+            WriteLauncherLog("Could not prepare a native Lua runtime script.", ex);
             MessageBox.Show(this,
-                "Não foi possível instalar o script.\r\n" + ex.Message +
-                (string.IsNullOrWhiteSpace(backupPath) ? "" : "\r\nBackup salvo em: " + backupPath),
-                "Falha ao importar Lua", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                "Não foi possível preparar o script para execução nativa.\\r\\n" + ex.Message,
+                "Falha ao preparar Lua", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
-    }
-
-    private static string EnsureLuaModMetadata(string source)
-    {
-        string[] lines = source.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-        bool hasName = lines.Take(40).Any(line =>
-            line.TrimStart().StartsWith("-- name:", StringComparison.OrdinalIgnoreCase));
-        if (hasName)
-            return source;
-
-        return "-- name: Launcher Imported Test\r\n" +
-            "-- description: Script Lua importado pelo SM64CoopDX Controller para testes.\r\n\r\n" +
-            source;
-    }
-
-    private static string GetLuaModDisplayName(string source)
-    {
-        foreach (string line in source.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Take(40))
-        {
-            string trimmed = line.TrimStart();
-            if (trimmed.StartsWith("-- name:", StringComparison.OrdinalIgnoreCase))
-            {
-                int separator = trimmed.IndexOf(':');
-                string name = trimmed[(separator + 1)..].Trim();
-                if (!string.IsNullOrWhiteSpace(name))
-                    return name;
-            }
-        }
-
-        return "Launcher Imported Test";
     }
 
     private static void ApplyDarkGreenTheme(Control parent)
@@ -858,7 +803,7 @@ private sealed class LuaCodeImportDialog : Form
 
     public LuaCodeImportDialog()
     {
-        Text = "Importar código Lua para teste";
+        Text = "Executar código Lua no jogo";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(700, 480);
         Size = new Size(860, 650);
