@@ -14,7 +14,8 @@ Launcher para Windows que inicia o executável original do SM64CoopDX e baixa os
 - Instalação em pastas independentes (`mods/anim-tester` e `mods/speedometer`), preservando os demais mods.
 - Gate de sincronização: comando, controles e HUD do Anim-Tester ficam indisponíveis até o jogador local estar conectado e a área atual estar sincronizada.
 - Votação de autorização no chat público: 75% de aprovação, prazo de 30 segundos, um voto por jogador e expiração quando a composição da sala muda.
-- Monitoramento do processo `sm64coopdx.exe` e botão para focar a janela do jogo.\n- Preparação de scripts Lua para execução no estado Lua do jogo pelo comando nativo `/luaf` (somente EXEs `DEVELOPMENT=1`), sem criar uma entrada de mod.
+- Monitoramento do processo `sm64coopdx.exe` e botão para focar a janela do jogo.
+- Preparação de scripts Lua para execução no estado Lua do jogo pelo comando nativo `/luaf` (somente EXEs `DEVELOPMENT=1`), sem criar uma entrada de mod.
 - Simulador local de 100% de aprovação para testar a interface do Launcher, sem enviar votos.
 - Comando de teste solo `/anim-test-simulate-approval`, bloqueado quando há mais de um jogador conectado.
 - Speedometer independente: lê `gMarioStates[0].forwardVel` e desenha apenas o HUD; não altera ações, velocidades ou física do Mario.
@@ -80,7 +81,7 @@ Ao criar uma tag `v*`, o workflow também publica um Release com o ZIP do launch
 
 ## Carregamento remoto do GitHub
 
-O Launcher busca os scripts de URLs `raw.githubusercontent.com` presas a commits específicos. Antes de gravar qualquer arquivo, calcula o Git blob ID (identificador SHA-1 do objeto Git) e compara com o ID esperado, além de verificar metadados e funções essenciais. Os dois scripts são baixados e verificados antes de substituir os arquivos locais. O Anim-Tester e o Speedometer continuam sendo mods normais, carregados por **Mods & Gamemodes**. Já o botão **Executar Lua no jogo** usa o comando interno `/luaf` do SM64CoopDX quando esse comando está presente no executável. O Launcher salva o snippet em `%LocalAppData%\\AnimTesterLauncher\\runtime-scripts`, fora de `mods/`, copia `/luaf <caminho>` e pede ao usuário para colá-lo no chat do jogo. A execução acontece na VM Lua da instância atual, sem reiniciar o jogo e sem registrar um mod separado. O código não é enviado aos outros jogadores. As revisões remotas dos mods incluídos só mudam quando o Launcher é atualizado com novos commits e IDs aprovados.
+O Launcher busca os scripts de URLs `raw.githubusercontent.com` presas a commits específicos. Antes de gravar qualquer arquivo, calcula o Git blob ID (identificador SHA-1 do objeto Git) e compara com o ID esperado, além de verificar metadados e funções essenciais. Os dois scripts são baixados e verificados antes de substituir os arquivos locais. O Anim-Tester e o Speedometer continuam sendo mods normais, carregados por **Mods & Gamemodes**. Já o botão **Executar Lua no jogo** usa o comando interno `/luaf` do SM64CoopDX quando esse comando está presente no executável. O Launcher salva o snippet em `%LocalAppData%\AnimTesterLauncher\runtime-scripts`, fora de `mods/`, copia `/luaf <caminho>` e pede ao usuário para colá-lo no chat do jogo. A execução acontece na VM Lua da instância atual, sem reiniciar o jogo e sem registrar um mod separado. O código não é enviado aos outros jogadores. As revisões remotas dos mods incluídos só mudam quando o Launcher é atualizado com novos commits e IDs aprovados.
 
 ## Integração e limites técnicos
 
