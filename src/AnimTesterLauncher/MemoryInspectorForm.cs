@@ -208,6 +208,8 @@ internal sealed class MemoryInspectorForm : Form
         {
             if (_tabs.SelectedIndex == 3)
                 RefreshCoopDxTelemetry();
+            else if (_resolvedTelemetryAddresses.Count > 0)
+                RefreshTelemetryMemoryHealth();
             UpdateTelemetryLocateButtons();
         };
         _telemetryTimer.Start();
@@ -567,7 +569,7 @@ internal sealed class MemoryInspectorForm : Form
         });
         header.Controls.Add(new Label
         {
-            Text = "Fonte inicial: gMarioStates[0] • leitura de telemetria ou memória direta",
+            Text = "M = Mapeada • F = mudou nos últimos 10 s • B = cor de fundo da linha",
             AutoSize = true,
             Location = new Point(4, 27),
             ForeColor = Color.FromArgb(151, 177, 158)
@@ -1610,6 +1612,8 @@ internal sealed class MemoryInspectorForm : Form
             processId, "sm64coopdx.exe", DateTime.UtcNow, moduleName, moduleOffset));
         File.WriteAllText(path, JsonSerializer.Serialize(saved,
             new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        _telemetryLastReadBytes.Remove(key);
+        _telemetryLastChangedUtc.Remove(key);
         RefreshDirectTelemetryAvailability();
         return path;
     }
