@@ -1035,17 +1035,19 @@ internal sealed class MemoryInspectorForm : Form
         foreach (var entry in _telemetryLocateButtons)
         {
             bool mapped = _resolvedTelemetryAddresses.ContainsKey(entry.Key);
+            bool saved = _savedTelemetryValues.ContainsKey(entry.Key);
             entry.Value.Text = mapped ? "Ver endereço" : "Localizar";
             entry.Value.Enabled = available && (mapped || _telemetryRawValues.ContainsKey(entry.Key));
 
             if (_telemetrySaveButtons.TryGetValue(entry.Key, out Button? saveButton))
             {
-                bool saved = _savedTelemetryValues.ContainsKey(entry.Key);
                 saveButton.Text = saved ? "Editar" : "Salvar";
-                saveButton.Enabled = available && mapped && _telemetryRawValues.ContainsKey(entry.Key);
+                bool savedAddressUsable = saved && mapped && CanReadSavedTelemetryField(entry.Key);
+                bool canSaveNew = available && mapped && _telemetryRawValues.ContainsKey(entry.Key);
+                saveButton.Enabled = !_telemetryLocateInProgress && (savedAddressUsable || (!saved && canSaveNew));
                 _telemetryToolTip.SetToolTip(saveButton, saved
-                    ? "Variável salva. Clique para abrir o editor e gravar um novo valor no SM64CoopDX."
-                    : "Salva esta variável como um atalho editável no Launcher.");
+                    ? "Variável salva. Pode ser editada pelo endereço persistido mesmo sem o mod, desde que o endereço ainda seja válido neste processo."
+                    : "Salva esta variável usando a telemetria ativa do CoopDX Memory Bridge.");
             }
         }
     }
@@ -1590,6 +1592,23 @@ internal sealed class MemoryInspectorForm : Form
         _ => -1
     };
 
+    private bool CanReadSavedTelemetryField(string key)
+    {
+        if (!_savedTelemetryValues.TryGetValue(key, out SavedTelemetryValue? saved)
+            || !TelemetryFieldDefinitions.TryGetValue(key, out TelemetryFieldDefinition? definition)
+            || !_resolvedTelemetryAddresses.TryGetValue(key, out ulong address)
+            || _processHandle == IntPtr.Zero || _selectedPid <= 0
+            || !string.Equals(saved.StorageType, GetTelemetryStorageName(definition.StorageType),
+                StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        int width = GetTelemetryWidth(definition.StorageType);
+        var bytes = new byte[width];
+        bool ok = ReadProcessMemory(_processHandle,
+            new IntPtr(unchecked((long)address)), bytes, (UIntPtr)width, out UIntPtr bytesRead);
+        return ok && bytesRead.ToUInt64() == (ulong)width;
+    }
+
     private bool TryGetValidatedTelemetryField(
         string key, out ulong address, out byte[] currentBytes, out string currentValue, out string error)
     {
@@ -1601,7 +1620,7 @@ internal sealed class MemoryInspectorForm : Form
         if (!TelemetryFieldDefinitions.TryGetValue(key, out TelemetryFieldDefinition? definition)
             || !_resolvedTelemetryAddresses.TryGetValue(key, out address))
         {
-            error = "O endereço desta variável ainda não está mapeado. Use Localizar e aguarde a validação.";
+            error = "O endereço desta variável ainda não está mapeado. Use Localizar com o mod ativo e salve a variável primeiro.";
             return false;
         }
 
@@ -1611,36 +1630,51 @@ internal sealed class MemoryInspectorForm : Form
             return false;
         }
 
-        if (_telemetryFrame < 0 || DateTime.UtcNow - _telemetryLastWriteUtc > TimeSpan.FromSeconds(3)
-            || !_telemetryRawValues.TryGetValue(key, out string? telemetryValue))
-        {
-            error = "A telemetria não está atualizada. Aguarde uma amostra AO VIVO antes de continuar.";
-            return false;
-        }
-
-        if (!TryBuildTelemetryPattern(definition.StorageType, telemetryValue,
-            out TelemetryPattern pattern, out string patternError))
-        {
-            error = "Não foi possível validar o valor recebido do Lua: " + patternError;
-            return false;
-        }
-
         int width = GetTelemetryWidth(definition.StorageType);
         currentBytes = new byte[width];
         bool readOk = ReadProcessMemory(_processHandle,
             new IntPtr(unchecked((long)address)), currentBytes, (UIntPtr)width, out UIntPtr bytesRead);
         if (!readOk || bytesRead.ToUInt64() != (ulong)width)
         {
-            error = $"Não foi possível ler o endereço 0x{address:X16}. Erro Win32: {Marshal.GetLastWin32Error()}.";
+            error = $"O endereço salvo 0x{address:X16} não está legível neste processo. Reative o mod para localizar a variável novamente. Erro Win32: {Marshal.GetLastWin32Error()}.";
             currentBytes = Array.Empty<byte>();
             return false;
         }
 
-        if (!MatchesTelemetryPattern(currentBytes, 0, pattern))
+        bool fresh = _telemetryFrame >= 0
+            && DateTime.UtcNow - _telemetryLastWriteUtc <= TimeSpan.FromSeconds(3)
+            && _telemetryRawValues.TryGetValue(key, out string? telemetryValue);
+
+        if (fresh)
         {
-            error = "O valor da memória não coincide com a telemetria recente. Nenhuma alteração foi feita; aguarde a próxima amostra e tente novamente.";
-            currentBytes = Array.Empty<byte>();
-            return false;
+            if (!TryBuildTelemetryPattern(definition.StorageType, telemetryValue!,
+                out TelemetryPattern pattern, out string patternError))
+            {
+                error = "Não foi possível validar o valor recebido do Lua: " + patternError;
+                currentBytes = Array.Empty<byte>();
+                return false;
+            }
+
+            if (!MatchesTelemetryPattern(currentBytes, 0, pattern))
+            {
+                error = "O valor da memória não coincide com a telemetria recente. Nenhuma alteração foi feita; aguarde a próxima amostra e tente novamente.";
+                currentBytes = Array.Empty<byte>();
+                return false;
+            }
+        }
+        else
+        {
+            // Without the bridge, permit editing only for variables previously
+            // saved by the user. The persisted address is still checked with
+            // ReadProcessMemory, but the live Lua signature cannot be verified.
+            if (!_savedTelemetryValues.TryGetValue(key, out SavedTelemetryValue? saved)
+                || !string.Equals(saved.StorageType, GetTelemetryStorageName(definition.StorageType),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Sem telemetria ativa, somente variáveis previamente salvas podem ser editadas. Reative o mod para salvar esta variável.";
+                currentBytes = Array.Empty<byte>();
+                return false;
+            }
         }
 
         int typeIndex = GetTelemetryScanTypeIndex(definition.StorageType);
@@ -1708,6 +1742,21 @@ internal sealed class MemoryInspectorForm : Form
                 "Para gravar o novo valor no jogo, primeiro marque Permitir edição. O Launcher exibirá o aviso de risco antes de habilitar a escrita.",
                 "Edição desabilitada", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
+        }
+
+        bool bridgeFresh = _telemetryFrame >= 0
+            && DateTime.UtcNow - _telemetryLastWriteUtc <= TimeSpan.FromSeconds(3)
+            && _telemetryRawValues.ContainsKey(key);
+        if (!bridgeFresh)
+        {
+            DialogResult continueWithoutBridge = MessageBox.Show(
+                this,
+                "A telemetria do CoopDX Memory Bridge não está ativa. O endereço será usado somente porque esta variável foi salva anteriormente e ainda pode ser lido neste processo.\n\nSem o mod, o Launcher não consegue confirmar que o endereço continua representando o mesmo campo. Continue apenas se você reconhece o processo e está testando em um ambiente privado/autorizado.",
+                "Editar variável salva sem o mod",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (continueWithoutBridge != DialogResult.Yes)
+                return;
         }
 
         TelemetryFieldDefinition definition = TelemetryFieldDefinitions[key];
