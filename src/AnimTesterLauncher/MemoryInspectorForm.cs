@@ -14,6 +14,8 @@ namespace AnimTesterLauncher;
 internal sealed class MemoryInspectorForm : Form
 {
     private const uint ProcessVmRead = 0x0010;
+    private const uint ProcessVmWrite = 0x0020;
+    private const uint ProcessVmOperation = 0x0008;
     private const uint ProcessQueryInformation = 0x0400;
     private const uint MemCommit = 0x1000;
     private const uint PageNoAccess = 0x01;
@@ -74,8 +76,12 @@ internal sealed class MemoryInspectorForm : Form
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool ReadProcessMemory(IntPtr process, IntPtr address,
         [Out] byte[] buffer, UIntPtr size, out UIntPtr bytesRead);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool WriteProcessMemory(IntPtr process, IntPtr address,
+        byte[] buffer, UIntPtr size, out UIntPtr bytesWritten);
 
     private readonly ComboBox _processes = new();
+    private readonly CheckBox _allowMemoryEdits = new();
     private readonly TabControl _tabs = new();
     private readonly ListBox _regions = new();
     private readonly TextBox _address = new();
@@ -100,6 +106,7 @@ internal sealed class MemoryInspectorForm : Form
     private IntPtr _processHandle = IntPtr.Zero;
     private int _selectedPid;
     private bool _scanInProgress;
+    private bool _updatingEditToggle;
     private readonly string _userDataFolder;
     private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 250 };
     private readonly Label _telemetryStatus = new();
@@ -156,7 +163,7 @@ internal sealed class MemoryInspectorForm : Form
         });
         heading.Controls.Add(new Label
         {
-            Text = "Varredura e inspeção de dados do processo • somente leitura",
+            Text = "Varredura e inspeção de memória • edição opcional com confirmação",
             AutoSize = true, Location = new Point(4, 34),
             ForeColor = Color.FromArgb(151, 177, 158)
         });
@@ -176,6 +183,14 @@ internal sealed class MemoryInspectorForm : Form
         var refresh = StyledButton("Atualizar", 95);
         refresh.Click += (_, _) => RefreshProcesses();
         processBar.Controls.Add(refresh);
+        _allowMemoryEdits.Text = "Permitir edição";
+        _allowMemoryEdits.AutoSize = true;
+        _allowMemoryEdits.Margin = new Padding(12, 7, 4, 0);
+        _allowMemoryEdits.ForeColor = Color.FromArgb(255, 202, 120);
+        _allowMemoryEdits.BackColor = BackColor;
+        _allowMemoryEdits.Enabled = false;
+        _allowMemoryEdits.CheckedChanged += (_, _) => ToggleMemoryEditMode();
+        processBar.Controls.Add(_allowMemoryEdits);
         root.Controls.Add(processBar, 0, 1);
 
         _tabs.Dock = DockStyle.Fill;
@@ -300,6 +315,23 @@ internal sealed class MemoryInspectorForm : Form
         StyleButton(_newScan, 120);
         _newScan.Click += (_, _) => ResetScan();
         nextRow.Controls.Add(_newScan);
+
+        var editResult = StyledButton("Editar selecionado", 145);
+        editResult.Enabled = false;
+        editResult.Click += (_, _) =>
+        {
+            if (_results.SelectedItem is ScanResult result)
+                EditMemoryValue(result.Address, _dataType.SelectedIndex, result.Value);
+        };
+        _results.SelectedIndexChanged += (_, _) =>
+        {
+            editResult.Enabled = _results.SelectedItem is ScanResult && _allowMemoryEdits.Checked;
+        };
+        _allowMemoryEdits.CheckedChanged += (_, _) =>
+        {
+            editResult.Enabled = _results.SelectedItem is ScanResult && _allowMemoryEdits.Checked;
+        };
+        nextRow.Controls.Add(editResult);
         layout.Controls.Add(nextRow, 0, 1);
 
         _results.Dock = DockStyle.Fill;
@@ -373,6 +405,8 @@ internal sealed class MemoryInspectorForm : Form
         _memoryText.ForeColor = Color.FromArgb(143, 232, 164);
         _memoryText.BorderStyle = BorderStyle.FixedSingle;
         _memoryText.Font = new Font("Consolas", 10F);
+        _memoryText.Cursor = Cursors.Hand;
+        _memoryText.MouseDoubleClick += (_, e) => TryEditByteAtPosition(e.Location);
         layout.Controls.Add(_memoryText, 0, 1);
 
         _status.Dock = DockStyle.Fill;
@@ -800,14 +834,17 @@ internal sealed class MemoryInspectorForm : Form
         if (_processes.SelectedItem is not ProcessItem item) return;
         CloseProcessHandle();
         _selectedPid = item.Id;
-        _processHandle = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, item.Id);
+        _processHandle = OpenProcess(GetRequestedProcessAccess(), false, item.Id);
+        _allowMemoryEdits.Enabled = _processHandle != IntPtr.Zero;
         _regions.Items.Clear();
         _knownRegions.Clear();
         _memoryText.Clear();
         ResetScan();
         _status.Text = _processHandle == IntPtr.Zero
-            ? $"Não foi possível abrir PID {item.Id} para leitura. Erro Win32: {Marshal.GetLastWin32Error()}."
-            : $"Conectado ao PID {item.Id}. Atualize as regiões para começar.";
+            ? $"Não foi possível abrir PID {item.Id}. Erro Win32: {Marshal.GetLastWin32Error()}."
+            : _allowMemoryEdits.Checked
+                ? $"Conectado ao PID {item.Id} com edição habilitada. Altere somente em testes locais."
+                : $"Conectado ao PID {item.Id} em modo de leitura. Ative Permitir edição para gravar valores.";
         _scanStatus.Text = _processHandle == IntPtr.Zero ? "Falha ao conectar ao processo." : "Processo conectado. Faça uma primeira varredura.";
     }
 
@@ -1331,6 +1368,277 @@ internal sealed class MemoryInspectorForm : Form
         _results.Items.Clear();
         _nextScan.Enabled = false;
         _scanStatus.Text = "Varredura limpa. Escolha o tipo e o modo da primeira varredura.";
+    }
+
+    private uint GetRequestedProcessAccess()
+    {
+        uint access = ProcessVmRead | ProcessQueryInformation;
+        if (_allowMemoryEdits.Checked)
+            access |= ProcessVmWrite | ProcessVmOperation;
+        return access;
+    }
+
+    private void ToggleMemoryEditMode()
+    {
+        if (_updatingEditToggle)
+            return;
+
+        if (_selectedPid <= 0)
+        {
+            SetEditToggle(false);
+            return;
+        }
+
+        if (_allowMemoryEdits.Checked)
+        {
+            DialogResult consent = MessageBox.Show(
+                this,
+                "A edição grava bytes diretamente no processo do SM64CoopDX. Um valor incorreto pode travar o jogo ou corromper o estado atual. Use apenas em testes locais/offline; não use para interferir em partidas multiplayer. Cada gravação também pedirá confirmação.\n\nDeseja habilitar a edição?",
+                "Habilitar edição de memória",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+
+            if (consent != DialogResult.Yes)
+            {
+                SetEditToggle(false);
+                return;
+            }
+        }
+
+        ReopenProcessHandle();
+    }
+
+    private void SetEditToggle(bool value)
+    {
+        _updatingEditToggle = true;
+        _allowMemoryEdits.Checked = value;
+        _updatingEditToggle = false;
+    }
+
+    private void ReopenProcessHandle()
+    {
+        if (_selectedPid <= 0)
+            return;
+
+        CloseProcessHandle();
+        _processHandle = OpenProcess(GetRequestedProcessAccess(), false, _selectedPid);
+
+        if (_processHandle == IntPtr.Zero && _allowMemoryEdits.Checked)
+        {
+            int error = Marshal.GetLastWin32Error();
+            SetEditToggle(false);
+            _processHandle = OpenProcess(ProcessVmRead | ProcessQueryInformation, false, _selectedPid);
+            _status.Text = $"O Windows recusou acesso de escrita (erro {error}). O inspetor voltou ao modo de leitura.";
+        }
+        else if (_processHandle == IntPtr.Zero)
+        {
+            _status.Text = $"Não foi possível reabrir o processo. Erro Win32: {Marshal.GetLastWin32Error()}.";
+        }
+        else
+        {
+            _status.Text = _allowMemoryEdits.Checked
+                ? "Edição habilitada. Duplo clique em um byte hexadecimal ou use Editar selecionado."
+                : "Edição desabilitada. O processo voltou ao modo somente leitura.";
+        }
+
+        _allowMemoryEdits.Enabled = _processHandle != IntPtr.Zero;
+    }
+
+    private void TryEditByteAtPosition(Point location)
+    {
+        if (!_allowMemoryEdits.Checked || _processHandle == IntPtr.Zero)
+        {
+            _status.Text = "Ative Permitir edição antes de alterar bytes.";
+            return;
+        }
+
+        int charIndex = _memoryText.GetCharIndexFromPosition(location);
+        int lineNumber = _memoryText.GetLineFromCharIndex(charIndex);
+        int lineStart = _memoryText.GetFirstCharIndexFromLine(lineNumber);
+        if (lineStart < 0)
+            return;
+
+        string[] lines = _memoryText.Lines;
+        if (lineNumber < 0 || lineNumber >= lines.Length)
+            return;
+
+        string line = lines[lineNumber];
+        if (line.Length < 18 ||
+            !ulong.TryParse(line.Substring(0, 16), NumberStyles.HexNumber,
+                CultureInfo.InvariantCulture, out ulong lineAddress))
+            return;
+
+        int relative = charIndex - lineStart;
+        for (int byteIndex = 0; byteIndex < 16; byteIndex++)
+        {
+            int byteStart = 18 + byteIndex * 3 + (byteIndex >= 8 ? 1 : 0);
+            if (relative < byteStart || relative > byteStart + 1)
+                continue;
+
+            string[] parts = line.Split('|');
+            if (parts.Length < 2)
+                return;
+            string hexPart = parts[0];
+            int available = Math.Min(16, Math.Max(0, (hexPart.Length - 18 - (byteIndex >= 8 ? 1 : 0) + 2) / 3));
+            if (byteIndex >= available)
+                return;
+
+            string rawByte = line.Substring(byteStart, 2);
+            if (!byte.TryParse(rawByte, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte current))
+                return;
+
+            EditMemoryValue(lineAddress + (ulong)byteIndex, 0, current.ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+    }
+
+    private void EditMemoryValue(ulong address, int typeIndex, string currentValue)
+    {
+        if (!_allowMemoryEdits.Checked || _processHandle == IntPtr.Zero)
+        {
+            _status.Text = "A edição está desativada. Marque Permitir edição primeiro.";
+            return;
+        }
+
+        if (typeIndex < 0 || typeIndex > 9)
+        {
+            _status.Text = "Tipo de valor inválido.";
+            return;
+        }
+
+        string typeName = _dataType.Items[typeIndex]?.ToString() ?? "Byte";
+        using var editor = new Form
+        {
+            Text = "Editar memória",
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+            ClientSize = new Size(440, 158),
+            BackColor = Color.FromArgb(15, 24, 18),
+            ForeColor = Color.FromArgb(220, 239, 225),
+            Font = new Font("Segoe UI", 9F)
+        };
+
+        var addressLabel = new Label
+        {
+            Text = $"Endereço: 0x{address:X16}    Tipo: {typeName}",
+            AutoSize = true,
+            Location = new Point(14, 14),
+            ForeColor = Color.FromArgb(190, 216, 198)
+        };
+        editor.Controls.Add(addressLabel);
+
+        var valueLabel = new Label
+        {
+            Text = "Novo valor:",
+            AutoSize = true,
+            Location = new Point(14, 49),
+            ForeColor = Color.FromArgb(190, 216, 198)
+        };
+        editor.Controls.Add(valueLabel);
+
+        var valueBox = new TextBox
+        {
+            Location = new Point(102, 45),
+            Width = 320,
+            Text = currentValue
+        };
+        StyleControl(valueBox);
+        editor.Controls.Add(valueBox);
+
+        var save = StyledButton("Gravar", 105);
+        save.Location = new Point(205, 96);
+        save.Click += (_, _) => editor.DialogResult = DialogResult.OK;
+        editor.Controls.Add(save);
+
+        var cancel = StyledButton("Cancelar", 105);
+        cancel.Location = new Point(317, 96);
+        cancel.Click += (_, _) => editor.DialogResult = DialogResult.Cancel;
+        editor.Controls.Add(cancel);
+
+        editor.AcceptButton = save;
+        editor.CancelButton = cancel;
+        valueBox.SelectAll();
+
+        if (editor.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        string newValue = valueBox.Text.Trim();
+        if (!TryGetSearchBytes(newValue, typeIndex, out byte[] bytes,
+            out _, out string parseError))
+        {
+            _status.Text = parseError;
+            MessageBox.Show(this, parseError, "Valor inválido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        DialogResult confirmation = MessageBox.Show(
+            this,
+            $"Gravar {BitConverter.ToString(bytes)} em 0x{address:X16}?\n\nIsso altera a memória do jogo em execução. O jogo pode fechar ou ficar instável.",
+            "Confirmar gravação",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning);
+
+        if (confirmation != DialogResult.Yes)
+            return;
+
+        if (!TryWriteMemory(address, bytes))
+            return;
+
+        UpdateScanSnapshots(address, bytes);
+        _status.Text = $"Gravados {bytes.Length} byte(s) em 0x{address:X16}.";
+        if (_tabs.SelectedIndex == 1)
+            ReadMemoryAtAddress();
+    }
+
+    private bool TryWriteMemory(ulong address, byte[] bytes)
+    {
+        if (!_allowMemoryEdits.Checked || _processHandle == IntPtr.Zero)
+        {
+            _status.Text = "O processo não está aberto com permissão de escrita.";
+            return false;
+        }
+
+        bool ok = WriteProcessMemory(
+            _processHandle,
+            new IntPtr(unchecked((long)address)),
+            bytes,
+            (UIntPtr)bytes.Length,
+            out UIntPtr written);
+
+        if (!ok || written.ToUInt64() != (ulong)bytes.Length)
+        {
+            _status.Text = $"Falha ao gravar a memória. Gravados {written.ToUInt64()} de {bytes.Length} byte(s). Erro Win32: {Marshal.GetLastWin32Error()}.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private void UpdateScanSnapshots(ulong address, byte[] writtenBytes)
+    {
+        ulong writeEnd = address + (ulong)writtenBytes.Length;
+        for (int i = 0; i < _candidates.Count; i++)
+        {
+            ScanCandidate candidate = _candidates[i];
+            ulong candidateEnd = candidate.Address + (ulong)candidate.PreviousValue.Length;
+            ulong overlapStart = Math.Max(address, candidate.Address);
+            ulong overlapEnd = Math.Min(writeEnd, candidateEnd);
+            if (overlapStart >= overlapEnd)
+                continue;
+
+            byte[] snapshot = (byte[])candidate.PreviousValue.Clone();
+            int sourceOffset = (int)(overlapStart - address);
+            int targetOffset = (int)(overlapStart - candidate.Address);
+            int count = (int)(overlapEnd - overlapStart);
+            Buffer.BlockCopy(writtenBytes, sourceOffset, snapshot, targetOffset, count);
+            _candidates[i] = new ScanCandidate(candidate.Address, snapshot);
+
+            if (i < _results.Items.Count)
+                _results.Items[i] = new ScanResult(candidate.Address, FormatValue(snapshot, 0, _dataType.SelectedIndex));
+        }
     }
 
     private void ReadMemoryAtAddress()
