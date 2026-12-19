@@ -55,7 +55,8 @@ internal sealed class MemoryInspectorForm : Form
 
     private sealed record ScanCandidate(ulong Address, byte[] PreviousValue);
     private enum TelemetryStorageType { Float32, UInt32, UInt16, Int16, UInt8, Int8 }
-    private sealed record TelemetryFieldDefinition(int PayloadIndex, TelemetryStorageType StorageType);
+    private sealed record TelemetryFieldDefinition(
+        int PayloadIndex, TelemetryStorageType StorageType, int MarioStateOffset);
     private sealed record TelemetryPattern(TelemetryStorageType StorageType, byte[] Bytes, string FloatRounded);
     private sealed record TelemetryAddressScanResult(List<ulong> Addresses, ulong BytesRead,
         bool ResultLimitReached, bool ReadLimitReached);
@@ -63,51 +64,54 @@ internal sealed class MemoryInspectorForm : Form
         string Key, string Caption, string Address, string Value, string StorageType,
         int ProcessId, string ProcessName, DateTime SavedAtUtc, string ModuleName, string ModuleOffset);
 
+    // Offsets from SM64CoopDX's x64 MarioState layout in include/types.h.
+    // The bridge transmits MarioState._pointer; every offset is range-checked
+    // and validated against stable Lua telemetry before being trusted.
     private static readonly Dictionary<string, TelemetryFieldDefinition> TelemetryFieldDefinitions = new(StringComparer.Ordinal)
     {
-        ["playerIndex"] = new(2, TelemetryStorageType.UInt16),
-        ["positionX"] = new(3, TelemetryStorageType.Float32),
-        ["positionY"] = new(4, TelemetryStorageType.Float32),
-        ["positionZ"] = new(5, TelemetryStorageType.Float32),
-        ["velocityX"] = new(6, TelemetryStorageType.Float32),
-        ["velocityY"] = new(7, TelemetryStorageType.Float32),
-        ["velocityZ"] = new(8, TelemetryStorageType.Float32),
-        ["forwardVelocity"] = new(9, TelemetryStorageType.Float32),
-        ["slideVelocityX"] = new(10, TelemetryStorageType.Float32),
-        ["slideVelocityZ"] = new(11, TelemetryStorageType.Float32),
-        ["action"] = new(12, TelemetryStorageType.UInt32),
-        ["previousAction"] = new(13, TelemetryStorageType.UInt32),
-        ["actionState"] = new(14, TelemetryStorageType.UInt16),
-        ["actionTimer"] = new(15, TelemetryStorageType.UInt16),
-        ["actionArgument"] = new(16, TelemetryStorageType.UInt32),
-        ["faceAngleX"] = new(17, TelemetryStorageType.Int16),
-        ["faceAngleY"] = new(18, TelemetryStorageType.Int16),
-        ["faceAngleZ"] = new(19, TelemetryStorageType.Int16),
-        ["intendedMagnitude"] = new(20, TelemetryStorageType.Float32),
-        ["intendedYaw"] = new(21, TelemetryStorageType.Int16),
-        ["floorHeight"] = new(22, TelemetryStorageType.Float32),
-        ["ceilingHeight"] = new(23, TelemetryStorageType.Float32),
-        ["waterLevel"] = new(24, TelemetryStorageType.Int16),
-        ["floorAngle"] = new(25, TelemetryStorageType.Int16),
-        ["health"] = new(26, TelemetryStorageType.Int16),
-        ["coins"] = new(27, TelemetryStorageType.Int16),
-        ["stars"] = new(28, TelemetryStorageType.Int16),
-        ["lives"] = new(29, TelemetryStorageType.Int8),
-        ["cap"] = new(30, TelemetryStorageType.UInt32),
-        ["capTimer"] = new(31, TelemetryStorageType.UInt16),
-        ["invincibilityTimer"] = new(32, TelemetryStorageType.Int16),
-        ["flags"] = new(33, TelemetryStorageType.UInt32),
-        ["input"] = new(34, TelemetryStorageType.UInt16),
-        ["squishTimer"] = new(35, TelemetryStorageType.UInt8),
-        ["knockbackTimer"] = new(36, TelemetryStorageType.Int8),
-        ["wallKickTimer"] = new(37, TelemetryStorageType.UInt8),
-        ["doubleJumpTimer"] = new(38, TelemetryStorageType.UInt8),
-        ["currentRoom"] = new(39, TelemetryStorageType.Int16),
-        ["freeze"] = new(40, TelemetryStorageType.UInt8),
-        ["peakHeight"] = new(41, TelemetryStorageType.Float32),
-        ["quicksandDepth"] = new(42, TelemetryStorageType.Float32),
-        ["terrainSoundAddend"] = new(43, TelemetryStorageType.UInt32),
-        ["collidedObjectTypes"] = new(44, TelemetryStorageType.UInt32)
+        ["playerIndex"] = new(2, TelemetryStorageType.UInt16, 0x000),
+        ["positionX"] = new(3, TelemetryStorageType.Float32, 0x064),
+        ["positionY"] = new(4, TelemetryStorageType.Float32, 0x068),
+        ["positionZ"] = new(5, TelemetryStorageType.Float32, 0x06C),
+        ["velocityX"] = new(6, TelemetryStorageType.Float32, 0x07C),
+        ["velocityY"] = new(7, TelemetryStorageType.Float32, 0x080),
+        ["velocityZ"] = new(8, TelemetryStorageType.Float32, 0x084),
+        ["forwardVelocity"] = new(9, TelemetryStorageType.Float32, 0x090),
+        ["slideVelocityX"] = new(10, TelemetryStorageType.Float32, 0x088),
+        ["slideVelocityZ"] = new(11, TelemetryStorageType.Float32, 0x08C),
+        ["action"] = new(12, TelemetryStorageType.UInt32, 0x02C),
+        ["previousAction"] = new(13, TelemetryStorageType.UInt32, 0x030),
+        ["actionState"] = new(14, TelemetryStorageType.UInt16, 0x03A),
+        ["actionTimer"] = new(15, TelemetryStorageType.UInt16, 0x038),
+        ["actionArgument"] = new(16, TelemetryStorageType.UInt32, 0x034),
+        ["faceAngleX"] = new(17, TelemetryStorageType.Int16, 0x0A0),
+        ["faceAngleY"] = new(18, TelemetryStorageType.Int16, 0x0A2),
+        ["faceAngleZ"] = new(19, TelemetryStorageType.Int16, 0x0A4),
+        ["intendedMagnitude"] = new(20, TelemetryStorageType.Float32, 0x098),
+        ["intendedYaw"] = new(21, TelemetryStorageType.Int16, 0x09C),
+        ["floorHeight"] = new(22, TelemetryStorageType.Float32, 0x144),
+        ["ceilingHeight"] = new(23, TelemetryStorageType.Float32, 0x140),
+        ["waterLevel"] = new(24, TelemetryStorageType.Int16, 0x15A),
+        ["floorAngle"] = new(25, TelemetryStorageType.Int16, 0x158),
+        ["health"] = new(26, TelemetryStorageType.Int16, 0x00A),
+        ["coins"] = new(27, TelemetryStorageType.Int16, 0x004),
+        ["stars"] = new(28, TelemetryStorageType.Int16, 0x006),
+        ["lives"] = new(29, TelemetryStorageType.Int8, 0x008),
+        ["cap"] = new(30, TelemetryStorageType.UInt32, 0x010),
+        ["capTimer"] = new(31, TelemetryStorageType.UInt16, 0x014),
+        ["invincibilityTimer"] = new(32, TelemetryStorageType.Int16, 0x016),
+        ["flags"] = new(33, TelemetryStorageType.UInt32, 0x03C),
+        ["input"] = new(34, TelemetryStorageType.UInt16, 0x002),
+        ["squishTimer"] = new(35, TelemetryStorageType.UInt8, 0x019),
+        ["knockbackTimer"] = new(36, TelemetryStorageType.Int8, 0x01B),
+        ["wallKickTimer"] = new(37, TelemetryStorageType.UInt8, 0x01C),
+        ["doubleJumpTimer"] = new(38, TelemetryStorageType.UInt8, 0x01D),
+        ["currentRoom"] = new(39, TelemetryStorageType.Int16, 0x15C),
+        ["freeze"] = new(40, TelemetryStorageType.UInt8, 0x00F),
+        ["peakHeight"] = new(41, TelemetryStorageType.Float32, 0x094),
+        ["quicksandDepth"] = new(42, TelemetryStorageType.Float32, 0x040),
+        ["terrainSoundAddend"] = new(43, TelemetryStorageType.UInt32, 0x060),
+        ["collidedObjectTypes"] = new(44, TelemetryStorageType.UInt32, 0x0E8)
     };
 
     private sealed record ScanBatch(
@@ -185,6 +189,7 @@ internal sealed class MemoryInspectorForm : Form
     private static readonly Color TelemetryRowRed = Color.FromArgb(76, 34, 35);
     private static readonly Color TelemetryNeutral = Color.FromArgb(15, 24, 18);
     private long _telemetryFrame = -1;
+    private ulong _telemetryMarioStateBaseAddress;
     private DateTime _telemetryLastWriteUtc = DateTime.MinValue;
     private bool _telemetryLocateInProgress;
     private bool _updatingDirectTelemetryToggle;
@@ -874,10 +879,15 @@ internal sealed class MemoryInspectorForm : Form
         }
 
         string[] values = payload.Split('|');
-        if (values.Length != 45 || !string.Equals(values[0], "CDX1", StringComparison.Ordinal))
+        bool legacyPayload = values.Length == 45
+            && string.Equals(values[0], "CDX1", StringComparison.Ordinal);
+        bool pointerPayload = values.Length == 46
+            && string.Equals(values[0], "CDX2", StringComparison.Ordinal);
+        if (!legacyPayload && !pointerPayload)
         {
             _telemetryRawValues.Clear();
             _telemetryFrame = -1;
+            _telemetryMarioStateBaseAddress = 0;
             UpdateTelemetryLocateButtons();
             if (directMode)
                 RefreshCoopDxDirectMemory();
@@ -889,6 +899,13 @@ internal sealed class MemoryInspectorForm : Form
             return;
         }
 
+        _telemetryMarioStateBaseAddress = 0;
+        if (pointerPayload && IntPtr.Size == 8
+            && ulong.TryParse(values[45], NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out ulong marioStateBase)
+            && marioStateBase > uint.MaxValue)
+            _telemetryMarioStateBaseAddress = marioStateBase;
+
         _telemetryLastWriteUtc = lastWriteUtc;
         if (long.TryParse(values[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long sampleFrame)
             && sampleFrame > _telemetryFrame)
@@ -898,6 +915,9 @@ internal sealed class MemoryInspectorForm : Form
             foreach (var definition in TelemetryFieldDefinitions)
                 _telemetryRawValues[definition.Key] = values[definition.Value.PayloadIndex];
         }
+
+        if (_telemetryMarioStateBaseAddress != 0)
+            MapTelemetryAddressesFromLua(values);
 
         if (!uint.TryParse(values[12], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint action))
         {
@@ -1732,6 +1752,7 @@ internal sealed class MemoryInspectorForm : Form
         CloseProcessHandle();
         _selectedPid = item.Id;
         _telemetryFrame = -1;
+        _telemetryMarioStateBaseAddress = 0;
         _telemetryLastWriteUtc = DateTime.MinValue;
         _telemetryRawValues.Clear();
         _telemetryLastReadBytes.Clear();
