@@ -1113,9 +1113,10 @@ internal sealed class MemoryInspectorForm : Form
         (string moduleName, string baseModuleOffsetText) = FindContainingModule(processId, baseAddress);
         string cleanBaseOffset = baseModuleOffsetText.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             ? baseModuleOffsetText[2..] : baseModuleOffsetText;
+        ulong baseModuleOffset = 0;
         bool hasModuleOffset = !string.IsNullOrWhiteSpace(moduleName)
             && ulong.TryParse(cleanBaseOffset, NumberStyles.HexNumber,
-                CultureInfo.InvariantCulture, out ulong baseModuleOffset);
+                CultureInfo.InvariantCulture, out baseModuleOffset);
 
         var updated = existing
             .Where(item => !TelemetryFieldDefinitions.ContainsKey(item.Key))
