@@ -169,12 +169,21 @@ internal sealed class MemoryInspectorForm : Form
     private readonly Label _telemetryStatus = new();
     private readonly Dictionary<string, Label> _telemetryValueLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> _telemetryLocateButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Label> _telemetryMappedLabels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Label> _telemetryFunctioningLabels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Control[]> _telemetryStatusRows = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _telemetryRawValues = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, byte[]> _telemetryLastReadBytes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _telemetryLastChangedUtc = new(StringComparer.Ordinal);
     private readonly ToolTip _telemetryToolTip = new();
     private readonly CheckBox _telemetryDirectRead = new();
     private readonly Label _telemetryAddressCount = new();
     private readonly Dictionary<string, SavedTelemetryAddress> _savedTelemetryAddresses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ulong> _resolvedTelemetryAddresses = new(StringComparer.Ordinal);
+    private static readonly Color TelemetryRowGreen = Color.FromArgb(25, 66, 39);
+    private static readonly Color TelemetryRowYellow = Color.FromArgb(78, 66, 29);
+    private static readonly Color TelemetryRowRed = Color.FromArgb(76, 34, 35);
+    private static readonly Color TelemetryNeutral = Color.FromArgb(15, 24, 18);
     private long _telemetryFrame = -1;
     private DateTime _telemetryLastWriteUtc = DateTime.MinValue;
     private bool _telemetryLocateInProgress;
@@ -572,7 +581,7 @@ internal sealed class MemoryInspectorForm : Form
         _telemetryDirectRead.BackColor = header.BackColor;
         _telemetryDirectRead.Enabled = false;
         _telemetryToolTip.SetToolTip(_telemetryDirectRead,
-            "Ativa a leitura direta dos endereços confirmados no processo. Requer todos os campos nativos salvos.");
+            "Ativa a leitura direta de todos os endereços que já foram salvos. Campos não localizados continuam visíveis como Não Mapeada.");
         _telemetryDirectRead.CheckedChanged += (_, _) =>
         {
             if (_updatingDirectTelemetryToggle)
@@ -682,7 +691,7 @@ internal sealed class MemoryInspectorForm : Form
         var group = new GroupBox
         {
             Text = title,
-            Width = 455,
+            Width = 535,
             Height = height,
             Padding = new Padding(10),
             Margin = new Padding(5),
@@ -694,25 +703,30 @@ internal sealed class MemoryInspectorForm : Form
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 3,
+            ColumnCount = 5,
             RowCount = fields.Length,
             BackColor = group.BackColor,
             Padding = new Padding(2)
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
 
         for (int i = 0; i < fields.Length; i++)
         {
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            string key = fields[i].Key;
+            bool hasMemoryField = TelemetryFieldDefinitions.ContainsKey(key);
             var caption = new Label
             {
                 Text = fields[i].Caption + ":",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.FromArgb(190, 216, 198),
-                Font = new Font("Segoe UI", 8.5F)
+                Font = new Font("Segoe UI", 8.2F),
+                BackColor = TelemetryNeutral
             };
             var value = new Label
             {
@@ -720,22 +734,50 @@ internal sealed class MemoryInspectorForm : Form
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.FromArgb(143, 232, 164),
-                Font = new Font("Consolas", 9F),
-                AutoEllipsis = true
+                Font = new Font("Consolas", 8.5F),
+                AutoEllipsis = true,
+                BackColor = TelemetryNeutral
             };
-            _telemetryValueLabels[fields[i].Key] = value;
+            var mapped = new Label
+            {
+                Text = hasMemoryField ? "Não Mapeada - M" : "—",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = hasMemoryField ? Color.FromArgb(255, 120, 120) : Color.Gray,
+                Font = new Font("Segoe UI", 7.7F),
+                AutoEllipsis = true,
+                BackColor = TelemetryNeutral
+            };
+            var functioning = new Label
+            {
+                Text = hasMemoryField ? "Não funcionando - F" : "—",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = hasMemoryField ? Color.FromArgb(255, 120, 120) : Color.Gray,
+                Font = new Font("Segoe UI", 7.5F),
+                AutoEllipsis = true,
+                BackColor = TelemetryNeutral
+            };
+
+            _telemetryValueLabels[key] = value;
             table.Controls.Add(caption, 0, i);
             table.Controls.Add(value, 1, i);
+            table.Controls.Add(mapped, 2, i);
+            table.Controls.Add(functioning, 3, i);
+            if (hasMemoryField)
+            {
+                _telemetryMappedLabels[key] = mapped;
+                _telemetryFunctioningLabels[key] = functioning;
+                _telemetryStatusRows[key] = new Control[] { caption, value, mapped, functioning };
+            }
 
-            var locate = StyledButton(
-                TelemetryFieldDefinitions.ContainsKey(fields[i].Key) ? "Localizar" : "—", 82);
+            var locate = StyledButton(hasMemoryField ? "Localizar" : "—", 78);
             locate.Height = 20;
             locate.Font = new Font("Segoe UI", 7.5F);
             locate.Margin = new Padding(2, 1, 2, 1);
             locate.Enabled = false;
-            if (TelemetryFieldDefinitions.ContainsKey(fields[i].Key))
+            if (hasMemoryField)
             {
-                string key = fields[i].Key;
                 string fieldCaption = fields[i].Caption;
                 _telemetryLocateButtons[key] = locate;
                 _telemetryToolTip.SetToolTip(locate,
@@ -747,7 +789,7 @@ internal sealed class MemoryInspectorForm : Form
                 _telemetryToolTip.SetToolTip(locate,
                     "Este é o contador do mod, não um campo de MarioState.");
             }
-            table.Controls.Add(locate, 2, i);
+            table.Controls.Add(locate, 4, i);
         }
 
         group.Controls.Add(table);
@@ -756,12 +798,7 @@ internal sealed class MemoryInspectorForm : Form
 
     private void RefreshCoopDxTelemetry()
     {
-        if (_telemetryDirectRead.Checked)
-        {
-            RefreshCoopDxDirectMemory();
-            return;
-        }
-
+        bool directMode = _telemetryDirectRead.Checked;
         string storagePath = Path.Combine(_userDataFolder, "sav", "coopdx-memory-bridge.sav");
         if (!File.Exists(storagePath))
         {
@@ -769,8 +806,14 @@ internal sealed class MemoryInspectorForm : Form
             _telemetryFrame = -1;
             _telemetryLastWriteUtc = DateTime.MinValue;
             UpdateTelemetryLocateButtons();
-            _telemetryStatus.Text =
-                "Sem telemetria. Use Atualizar mods + iniciar jogo e habilite CoopDX Memory Bridge em Mods & Gamemodes.";
+            if (directMode)
+                RefreshCoopDxDirectMemory();
+            else
+            {
+                RefreshTelemetryMemoryHealth();
+                _telemetryStatus.Text =
+                    "Sem telemetria. Use Atualizar mods + iniciar jogo e habilite CoopDX Memory Bridge em Mods & Gamemodes.";
+            }
             return;
         }
 
@@ -795,18 +838,36 @@ internal sealed class MemoryInspectorForm : Form
         }
         catch (IOException)
         {
-            _telemetryStatus.Text = "O arquivo de telemetria está sendo atualizado pelo jogo. Aguardando a próxima leitura...";
+            if (directMode)
+                RefreshCoopDxDirectMemory();
+            else
+            {
+                RefreshTelemetryMemoryHealth();
+                _telemetryStatus.Text = "O arquivo de telemetria está sendo atualizado pelo jogo. Aguardando a próxima leitura...";
+            }
             return;
         }
         catch (UnauthorizedAccessException)
         {
-            _telemetryStatus.Text = "Sem permissão para ler a telemetria em " + storagePath;
+            if (directMode)
+                RefreshCoopDxDirectMemory();
+            else
+            {
+                RefreshTelemetryMemoryHealth();
+                _telemetryStatus.Text = "Sem permissão para ler a telemetria em " + storagePath;
+            }
             return;
         }
 
         if (string.IsNullOrWhiteSpace(payload))
         {
-            _telemetryStatus.Text = "Arquivo encontrado, mas ainda não há uma amostra válida. Entre em uma partida.";
+            if (directMode)
+                RefreshCoopDxDirectMemory();
+            else
+            {
+                RefreshTelemetryMemoryHealth();
+                _telemetryStatus.Text = "Arquivo encontrado, mas ainda não há uma amostra válida. Entre em uma partida.";
+            }
             return;
         }
 
@@ -816,7 +877,13 @@ internal sealed class MemoryInspectorForm : Form
             _telemetryRawValues.Clear();
             _telemetryFrame = -1;
             UpdateTelemetryLocateButtons();
-            _telemetryStatus.Text = "Formato de telemetria incompatível. Atualize o mod pelo Launcher e reinicie o jogo.";
+            if (directMode)
+                RefreshCoopDxDirectMemory();
+            else
+            {
+                RefreshTelemetryMemoryHealth();
+                _telemetryStatus.Text = "Formato de telemetria incompatível. Atualize o mod pelo Launcher e reinicie o jogo.";
+            }
             return;
         }
 
@@ -889,9 +956,15 @@ internal sealed class MemoryInspectorForm : Form
         string locateStatus = string.IsNullOrWhiteSpace(_telemetryLocateStatus)
             ? ""
             : " • " + _telemetryLocateStatus;
-        _telemetryStatus.Text =
-            $"{freshness} • arquivo atualizado em {lastWriteUtc.ToLocalTime():HH:mm:ss} • jogador local (índice 0){locateStatus}";
         UpdateTelemetryLocateButtons();
+        if (directMode)
+            RefreshCoopDxDirectMemory();
+        else
+        {
+            RefreshTelemetryMemoryHealth();
+            _telemetryStatus.Text =
+                $"{freshness} • arquivo atualizado em {lastWriteUtc.ToLocalTime():HH:mm:ss} • jogador local (índice 0){locateStatus}";
+        }
     }
 
     private void SetTelemetryValue(string key, string value)
@@ -1345,10 +1418,10 @@ internal sealed class MemoryInspectorForm : Form
             _telemetryLocateStatus = "Não foi possível carregar os endereços: " + ex.Message;
         }
 
-        bool allSaved = savedCount == TelemetryFieldDefinitions.Count;
+        bool hasSavedAddresses = savedCount > 0;
         _telemetryAddressCount.Text =
-            $"Endereços prontos para este processo: {savedCount}/{TelemetryFieldDefinitions.Count}";
-        _telemetryDirectRead.Enabled = allSaved && _processHandle != IntPtr.Zero
+            $"Endereços disponíveis: {savedCount}/{TelemetryFieldDefinitions.Count}";
+        _telemetryDirectRead.Enabled = hasSavedAddresses && _processHandle != IntPtr.Zero
             && !_telemetryLocateInProgress;
 
         if (_telemetryDirectRead.Checked && !_telemetryDirectRead.Enabled)
@@ -1357,12 +1430,94 @@ internal sealed class MemoryInspectorForm : Form
             _telemetryDirectRead.Checked = false;
             _updatingDirectTelemetryToggle = false;
             _telemetryLocateStatus =
-                "A leitura direta foi desativada porque faltam endereços válidos para este processo.";
+                "A leitura direta foi desativada porque nenhum endereço salvo está disponível para este processo.";
+        }
+    }
+
+    private void RefreshTelemetryMemoryHealth()
+    {
+        if (_processHandle == IntPtr.Zero || _selectedPid <= 0)
+        {
+            foreach (string key in TelemetryFieldDefinitions.Keys)
+                ApplyTelemetryHealth(key, false, false);
+            return;
+        }
+
+        DateTime now = DateTime.UtcNow;
+        foreach (var definition in TelemetryFieldDefinitions)
+        {
+            string key = definition.Key;
+            if (!_resolvedTelemetryAddresses.TryGetValue(key, out ulong address))
+            {
+                _telemetryLastReadBytes.Remove(key);
+                _telemetryLastChangedUtc.Remove(key);
+                ApplyTelemetryHealth(key, false, false);
+                continue;
+            }
+
+            int width = GetTelemetryWidth(definition.Value.StorageType);
+            var bytes = new byte[width];
+            bool ok = ReadProcessMemory(_processHandle,
+                new IntPtr(unchecked((long)address)),
+                bytes, (UIntPtr)width, out UIntPtr bytesRead);
+            if (!ok || bytesRead.ToUInt64() != (ulong)width)
+            {
+                _telemetryLastReadBytes.Remove(key);
+                _telemetryLastChangedUtc.Remove(key);
+                ApplyTelemetryHealth(key, false, false);
+                continue;
+            }
+
+            bool changed = !_telemetryLastReadBytes.TryGetValue(key, out byte[]? previous)
+                || !previous.AsSpan().SequenceEqual(bytes);
+            if (changed)
+            {
+                _telemetryLastReadBytes[key] = (byte[])bytes.Clone();
+                _telemetryLastChangedUtc[key] = previous is null
+                    ? DateTime.MinValue
+                    : now;
+            }
+
+            bool functioning = _telemetryLastChangedUtc.TryGetValue(key, out DateTime lastChange)
+                && lastChange != DateTime.MinValue
+                && now - lastChange <= TimeSpan.FromSeconds(10);
+            ApplyTelemetryHealth(key, true, functioning);
+        }
+    }
+
+    private void ApplyTelemetryHealth(string key, bool mapped, bool functioning)
+    {
+        if (!_telemetryMappedLabels.TryGetValue(key, out Label? mappedLabel)
+            || !_telemetryFunctioningLabels.TryGetValue(key, out Label? functioningLabel)
+            || !_telemetryStatusRows.TryGetValue(key, out Control[]? row))
+            return;
+
+        mappedLabel.Text = mapped ? "Mapeada" : "Não Mapeada - M";
+        mappedLabel.ForeColor = mapped
+            ? Color.FromArgb(125, 245, 155)
+            : Color.FromArgb(255, 120, 120);
+
+        functioningLabel.Text = functioning ? "Funcionando" : "Não funcionando - F";
+        functioningLabel.ForeColor = functioning
+            ? Color.FromArgb(125, 245, 155)
+            : mapped ? Color.FromArgb(255, 211, 92) : Color.FromArgb(255, 120, 120);
+
+        Color background = mapped && functioning
+            ? TelemetryRowGreen
+            : mapped || functioning ? TelemetryRowYellow : TelemetryRowRed;
+
+        foreach (Control control in row)
+            control.BackColor = background;
+        if (_telemetryLocateButtons.TryGetValue(key, out Button? locateButton))
+        {
+            locateButton.BackColor = background;
+            locateButton.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.12f);
         }
     }
 
     private void RefreshCoopDxDirectMemory()
     {
+        RefreshTelemetryMemoryHealth();
         if (_processHandle == IntPtr.Zero || _selectedPid <= 0)
         {
             _telemetryStatus.Text = "Conecte ao processo SM64CoopDX para ler a memória diretamente.";
@@ -1575,6 +1730,10 @@ internal sealed class MemoryInspectorForm : Form
         _telemetryFrame = -1;
         _telemetryLastWriteUtc = DateTime.MinValue;
         _telemetryRawValues.Clear();
+        _telemetryLastReadBytes.Clear();
+        _telemetryLastChangedUtc.Clear();
+        foreach (string key in TelemetryFieldDefinitions.Keys)
+            ApplyTelemetryHealth(key, false, false);
         _telemetryLocateStatus = "";
         foreach (Button locateButton in _telemetryLocateButtons.Values)
         {
