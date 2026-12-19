@@ -344,9 +344,16 @@ internal sealed class MemoryInspectorForm : Form
         {
             if (_results.SelectedItem is ScanResult result)
             {
-                _address.Text = "0x" + result.Address.ToString("X");
-                _tabs.SelectedIndex = 1;
-                ReadMemoryAtAddress();
+                if (_allowMemoryEdits.Checked)
+                {
+                    EditMemoryValue(result.Address, _dataType.SelectedIndex, result.Value);
+                }
+                else
+                {
+                    _address.Text = "0x" + result.Address.ToString("X");
+                    _tabs.SelectedIndex = 1;
+                    ReadMemoryAtAddress();
+                }
             }
         };
         layout.Controls.Add(_results, 0, 2);
