@@ -131,7 +131,7 @@ public sealed class MainForm : Form
         _launchButton.ForeColor = Color.White;
         _launchButton.FlatStyle = FlatStyle.Flat;
         _launchButton.FlatAppearance.BorderSize = 0;
-        _launchButton.Click += async (_, _) => await UpdateModsAndLaunchGameAsync();
+        _launchButton.Click += (_, _) => LaunchGame();
 
         _installButton.Text = "Atualizar mods + iniciar jogo";
         _installButton.Width = 245;
@@ -211,11 +211,11 @@ public sealed class MainForm : Form
         _viewDataButton.Font = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
         _viewDataButton.Click += (_, _) => OpenMemoryInspector();
 
-        _importLuaButton.Text = "Executar Lua no jogo";
+        _importLuaButton.Text = "Rodar Anim-Tester";
         _importLuaButton.Size = new Size(185, 32);
         _importLuaButton.Location = new Point(0, 22);
         _importLuaButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _importLuaButton.Click += (_, _) => ImportLuaCode();
+        _importLuaButton.Click += (_, _) => LaunchGame();
 
         group.Controls.Add(_gameProcessLabel);
         group.Controls.Add(_focusGameButton);
@@ -326,18 +326,53 @@ public sealed class MainForm : Form
         }
     }
 
+    private static string[] GetAvailableLauncherMods(string userDataFolder)
+    {
+        var mods = new List<string>();
+        string[] supportedMods =
+        {
+            "anim-tester",
+            "speedometer",
+            "coopdx-memory-bridge"
+        };
+
+        foreach (string modName in supportedMods)
+        {
+            if (GitHubModLoader.IsInstalled(userDataFolder, modName))
+            {
+                mods.Add(modName);
+            }
+        }
+
+        return mods.ToArray();
+    }
+
     private void LaunchGame()
     {
         try
         {
-            string gameFolder = _gameFolderText.Text.Trim();
-            string? executable = Sm64CoopDxPaths.FindGameExecutable(gameFolder);
-
+            string? executable = Sm64CoopDxPaths.FindGameExecutable(_gameFolderText.Text.Trim());
             if (executable is null)
             {
-                MessageBox.Show(this,
-                    "Não encontrei sm64coopdx.exe na pasta selecionada. Escolha a pasta correta do jogo.",
+                MessageBox.Show(this, "Selecione a pasta que contém sm64coopdx.exe.",
                     "Executável não encontrado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string userDataFolder = _userDataFolderText.Text.Trim();
+            if (!Sm64CoopDxPaths.IsNativeUserDataFolder(userDataFolder, out string expected))
+            {
+                MessageBox.Show(this, $"Selecione a pasta de dados detectada pelo jogo:\n{expected}",
+                    "Pasta AppData incompatível", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string[] enabledMods = GetAvailableLauncherMods(userDataFolder);
+            if (Array.IndexOf(enabledMods, "anim-tester") < 0)
+            {
+                MessageBox.Show(this,
+                    "O Anim-Tester ainda não está instalado. Clique em \"Atualizar mods + iniciar jogo\" para baixar e verificar o mod.",
+                    "Mod não instalado", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -345,19 +380,27 @@ public sealed class MainForm : Form
             if (isRunning)
             {
                 GameProcessMonitor.TryFocus(out string focusMessage);
-                _statusLabel.Text = "SM64CoopDX já está em execução. " + focusMessage;
+                const string message =
+                    "O SM64CoopDX já está aberto. O jogo não carrega um novo mod Lua dentro de uma sessão que já começou.\r\n\r\n" +
+                    "Feche o jogo e clique em \"Rodar Anim-Tester\" novamente. O Launcher ativará o mod na próxima inicialização.";
+                _statusLabel.Text = message + "\r\n" + focusMessage;
+                MessageBox.Show(this, message, "Reinicie o jogo para carregar o mod",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            // Starting the game never depends on an internet request.
-            using Process process = GameLauncher.StartOriginalGame(executable);
-            WriteLauncherLog("Game started without waiting for remote updates. PID=" + process.Id);
-            _statusLabel.Text = $"SM64CoopDX iniciado sem atualização remota.\r\nExecutável: {executable}\r\nProcesso: {process.Id}\r\nUse \"Atualizar mods + iniciar jogo\" para baixar as versões verificadas do GitHub antes da próxima inicialização.";
+            using Process process = GameLauncher.StartOriginalGame(executable, enabledMods);
+            string enabledText = string.Join(", ", enabledMods);
+            WriteLauncherLog("Game started with native --enable-mod arguments: " + enabledText + ". PID=" + process.Id);
+            _statusLabel.Text =
+                "SM64CoopDX iniciado com os mods ativados pelo carregador nativo.\r\n" +
+                "Mods: " + enabledText + "\r\nProcesso: " + process.Id +
+                "\r\nEntre em uma partida sincronizada e use /anim-test.";
             RefreshGameProcessStatus();
         }
         catch (Exception ex)
         {
-            WriteLauncherLog("Failed to start SM64CoopDX.", ex);
+            WriteLauncherLog("Failed to start SM64CoopDX with installed mods.", ex);
             MessageBox.Show(this, ex.Message, "Falha ao iniciar SM64CoopDX", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -404,11 +447,12 @@ public sealed class MainForm : Form
                 WriteLauncherLog("GitHub mod update failed. The launcher will still start the game.", ex);
             }
 
+            string[] enabledMods = GetAvailableLauncherMods(userDataFolder);
             GameProcessMonitor.GetStatusText(out bool gameAlreadyRunning);
             int? processId = null;
             if (!gameAlreadyRunning)
             {
-                using Process process = GameLauncher.StartOriginalGame(executable);
+                using Process process = GameLauncher.StartOriginalGame(executable, enabledMods);
                 processId = process.Id;
                 WriteLauncherLog("Game started after update attempt. PID=" + process.Id);
             }
@@ -430,8 +474,8 @@ public sealed class MainForm : Form
             else
             {
                 string message = gameAlreadyRunning
-                    ? updateResult + "\r\n\r\nO jogo já estava aberto; feche e abra novamente para carregar os arquivos atualizados."
-                    : updateResult + "\r\n\r\nSM64CoopDX iniciado. Ative Speedometer e Anim-Tester em Mods & Gamemodes.";
+                    ? updateResult + "\r\n\r\nO jogo já estava aberto. Os arquivos foram atualizados, mas esta sessão não carrega mods novos; feche e clique em \"Iniciar SM64CoopDX\" para ativá-los."
+                    : updateResult + "\r\n\r\nSM64CoopDX iniciado com ativação automática dos mods pelo carregador nativo: " + string.Join(", ", enabledMods) + ". Entre em uma partida sincronizada e use /anim-test.";
                 if (processId.HasValue)
                 {
                     message += "\r\nProcesso: " + processId.Value;
@@ -496,9 +540,6 @@ public sealed class MainForm : Form
             && GitHubModLoader.IsInstalled(userDataFolder, "speedometer");
         bool memoryBridgeInstalled = !string.IsNullOrWhiteSpace(userDataFolder)
             && GitHubModLoader.IsInstalled(userDataFolder, "coopdx-memory-bridge");
-        bool nativeLuaExecution = exe is not null
-            && LuaRuntimeExecutor.SupportsNativeFileExecution(exe);
-
         _launchButton.Enabled = exe is not null && nativeDataPath;
         _installButton.Enabled = nativeDataPath && exe is not null;
         _importLuaButton.Enabled = exe is not null;
@@ -510,12 +551,10 @@ public sealed class MainForm : Form
             animTesterInstalled ? "Anim-Tester: revisão aprovada do GitHub instalada." : "Anim-Tester: ausente ou diferente da revisão aprovada.",
             speedometerInstalled ? "Speedometer: revisão aprovada do GitHub instalada." : "Speedometer: ausente ou diferente da revisão aprovada.",
             memoryBridgeInstalled ? "CoopDX Memory Bridge: telemetria pronta para o inspetor." : "CoopDX Memory Bridge: será instalado pelo botão de atualização.",
-            nativeLuaExecution
-                ? "Execução Lua nativa: /luaf detectado neste EXE (build DEVELOPMENT)."
-                : "Execução Lua nativa: /luaf não encontrado; este EXE precisa ser compilado com DEVELOPMENT=1."
+            "Ativação dos mods: o Launcher usa a opção oficial --enable-mod do SM64CoopDX."
         };
 
-        lines.Add("Executar Lua prepara um arquivo temporário fora de mods/ e copia o comando interno /luaf.");
+        lines.Add("Rodar Anim-Tester inicia o jogo com o mod normal ativado; não usa /luaf nem cria mod-reserva.");
         lines.Add("Iniciar SM64CoopDX não depende de internet; o botão Atualizar também inicia o jogo.");
         lines.Add("Atualizações são registradas em %LocalAppData%\\AnimTesterLauncher\\launcher.log.");
         lines.Add("Mods completos continuam sendo carregados normalmente por Mods & Gamemodes.");
