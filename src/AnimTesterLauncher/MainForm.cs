@@ -848,7 +848,7 @@ public sealed class MainForm : Form
         return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     }
 
-internal sealed class LuaCodeImportDialog : Form
+private sealed class LuaCodeImportDialog : Form
 {
     public const int MaximumCodeBytes = 256 * 1024;
 
@@ -949,7 +949,7 @@ internal sealed class LuaCodeImportDialog : Form
 
     private static Button CreateToolButton(string text)
     {
-        return new Button
+        var button = new Button
         {
             Text = text,
             AutoSize = false,
@@ -960,7 +960,11 @@ internal sealed class LuaCodeImportDialog : Form
             ForeColor = Color.FromArgb(225, 244, 230),
             FlatStyle = FlatStyle.Flat,
             UseVisualStyleBackColor = false
-        }.WithFlatAppearance();
+        };
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = Color.FromArgb(48, 150, 83);
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(33, 83, 49);
+        return button;
     }
 
     private void OpenLuaFile()
@@ -1014,17 +1018,6 @@ internal sealed class LuaCodeImportDialog : Form
             MessageBox.Show(this, "Não foi possível colar o código.\r\n" + ex.Message,
                 "Falha ao colar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-    }
-}
-
-internal static class ButtonAppearanceExtensions
-{
-    public static Button WithFlatAppearance(this Button button)
-    {
-        button.FlatAppearance.BorderSize = 1;
-        button.FlatAppearance.BorderColor = Color.FromArgb(48, 150, 83);
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(33, 83, 49);
-        return button;
     }
 }
 
