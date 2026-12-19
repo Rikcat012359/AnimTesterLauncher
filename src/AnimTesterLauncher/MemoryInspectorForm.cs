@@ -733,6 +733,7 @@ internal sealed class MemoryInspectorForm : Form
         {
             table.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             string key = fields[i].Key;
+            string fieldCaption = fields[i].Caption;
             bool hasMemoryField = TelemetryFieldDefinitions.ContainsKey(key);
             var caption = new Label
             {
@@ -794,7 +795,6 @@ internal sealed class MemoryInspectorForm : Form
             locate.Enabled = false;
             if (hasMemoryField)
             {
-                string fieldCaption = fields[i].Caption;
                 _telemetryLocateButtons[key] = locate;
                 _telemetryToolTip.SetToolTip(locate,
                     "Procura o endereço deste campo na memória e valida com a amostra seguinte.");
