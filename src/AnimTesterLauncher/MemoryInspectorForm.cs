@@ -190,6 +190,7 @@ internal sealed class MemoryInspectorForm : Form
     private static readonly Color TelemetryNeutral = Color.FromArgb(15, 24, 18);
     private long _telemetryFrame = -1;
     private ulong _telemetryMarioStateBaseAddress;
+    private ulong _telemetryMappedBaseAddress;
     private DateTime _telemetryLastWriteUtc = DateTime.MinValue;
     private bool _telemetryLocateInProgress;
     private bool _updatingDirectTelemetryToggle;
@@ -1005,7 +1006,158 @@ internal sealed class MemoryInspectorForm : Form
             && fresh;
 
         foreach (var entry in _telemetryLocateButtons)
-            entry.Value.Enabled = available && _telemetryRawValues.ContainsKey(entry.Key);
+        {
+            bool mapped = _resolvedTelemetryAddresses.ContainsKey(entry.Key);
+            entry.Value.Text = mapped ? "Ver endereço" : "Localizar";
+            entry.Value.Enabled = available && (mapped || _telemetryRawValues.ContainsKey(entry.Key));
+        }
+    }
+
+    private void MapTelemetryAddressesFromLua(string[] values)
+    {
+        if (_processHandle == IntPtr.Zero || _selectedPid <= 0
+            || _telemetryMarioStateBaseAddress == 0
+            || _telemetryMarioStateBaseAddress == _telemetryMappedBaseAddress)
+            return;
+
+        try
+        {
+            // Confirm that the Lua CObject points to MarioState[0], then check
+            // multiple stable fields to guard against a changed native layout.
+            int signatureMatches = 0;
+            bool playerIndexMatches = false;
+            string[] signatureKeys = { "playerIndex", "health", "coins", "stars", "lives", "currentRoom" };
+            foreach (string key in signatureKeys)
+            {
+                if (!TelemetryFieldDefinitions.TryGetValue(key, out TelemetryFieldDefinition? definition))
+                    continue;
+                if (!TryReadMarioStateField(_telemetryMarioStateBaseAddress, definition,
+                    out _, out byte[] bytes))
+                    continue;
+                if (!TryBuildTelemetryPattern(definition.StorageType,
+                    values[definition.PayloadIndex], out TelemetryPattern pattern, out _)
+                    || !MatchesTelemetryPattern(bytes, 0, pattern))
+                    continue;
+
+                signatureMatches++;
+                if (key == "playerIndex")
+                    playerIndexMatches = BitConverter.ToUInt16(bytes, 0) == 0;
+            }
+
+            if (!playerIndexMatches || signatureMatches < 3)
+            {
+                _telemetryLocateStatus =
+                    "O Lua enviou o ponteiro, mas a estrutura nativa não passou pela validação. Nenhum endereço foi salvo.";
+                return;
+            }
+
+            var mapped = new Dictionary<string, ulong>(StringComparer.Ordinal);
+            foreach (var definition in TelemetryFieldDefinitions)
+            {
+                if (TryReadMarioStateField(_telemetryMarioStateBaseAddress,
+                    definition.Value, out ulong address, out _))
+                    mapped[definition.Key] = address;
+            }
+
+            if (!mapped.ContainsKey("playerIndex") || mapped.Count == 0)
+            {
+                _telemetryLocateStatus = "O ponteiro Lua foi recebido, mas os campos não estão legíveis no processo.";
+                return;
+            }
+
+            SaveLuaMappedTelemetryAddresses(mapped, values, _telemetryMarioStateBaseAddress, _selectedPid);
+            _resolvedTelemetryAddresses.Clear();
+            foreach (var entry in mapped)
+                _resolvedTelemetryAddresses[entry.Key] = entry.Value;
+
+            _telemetryLastReadBytes.Clear();
+            _telemetryLastChangedUtc.Clear();
+            _telemetryMappedBaseAddress = _telemetryMarioStateBaseAddress;
+            RefreshDirectTelemetryAvailability();
+            _telemetryLocateStatus =
+                $"Endereços obtidos diretamente pelo Lua: {mapped.Count}/{TelemetryFieldDefinitions.Count}.";
+        }
+        catch (Exception ex)
+        {
+            _telemetryLocateStatus = "Falha ao obter endereços pelo Lua: " + ex.Message;
+        }
+    }
+
+    private bool TryReadMarioStateField(
+        ulong baseAddress, TelemetryFieldDefinition definition,
+        out ulong fieldAddress, out byte[] bytes)
+    {
+        fieldAddress = 0;
+        bytes = Array.Empty<byte>();
+        if (baseAddress == 0 || baseAddress > ulong.MaxValue - (ulong)definition.MarioStateOffset)
+            return false;
+
+        fieldAddress = baseAddress + (ulong)definition.MarioStateOffset;
+        int width = GetTelemetryWidth(definition.StorageType);
+        bytes = new byte[width];
+        bool ok = ReadProcessMemory(_processHandle,
+            new IntPtr(unchecked((long)fieldAddress)),
+            bytes, (UIntPtr)width, out UIntPtr bytesRead);
+        return ok && bytesRead.ToUInt64() == (ulong)width;
+    }
+
+    private void SaveLuaMappedTelemetryAddresses(
+        Dictionary<string, ulong> mapped, string[] values, ulong baseAddress, int processId)
+    {
+        List<SavedTelemetryAddress> existing = ReadSavedTelemetryAddressFile();
+        var existingByKey = new Dictionary<string, SavedTelemetryAddress>(StringComparer.Ordinal);
+        foreach (SavedTelemetryAddress item in existing)
+            if (!string.IsNullOrWhiteSpace(item.Key))
+                existingByKey[item.Key] = item;
+
+        (string moduleName, string baseModuleOffsetText) = FindContainingModule(processId, baseAddress);
+        string cleanBaseOffset = baseModuleOffsetText.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? baseModuleOffsetText[2..] : baseModuleOffsetText;
+        bool hasModuleOffset = !string.IsNullOrWhiteSpace(moduleName)
+            && ulong.TryParse(cleanBaseOffset, NumberStyles.HexNumber,
+                CultureInfo.InvariantCulture, out ulong baseModuleOffset);
+
+        var updated = existing
+            .Where(item => !TelemetryFieldDefinitions.ContainsKey(item.Key))
+            .ToList();
+        bool changed = updated.Count != existing.Count;
+
+        foreach (var definition in TelemetryFieldDefinitions)
+        {
+            if (!mapped.TryGetValue(definition.Key, out ulong address))
+                continue;
+
+            string addressText = $"0x{address:X16}";
+            string typeName = GetTelemetryStorageName(definition.Value.StorageType);
+            string offsetText = hasModuleOffset
+                ? $"0x{baseModuleOffset + (ulong)definition.Value.MarioStateOffset:X}"
+                : "";
+
+            if (existingByKey.TryGetValue(definition.Key, out SavedTelemetryAddress? old)
+                && old.ProcessId == processId
+                && string.Equals(old.Address, addressText, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(old.StorageType, typeName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(old.ModuleName, moduleName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(old.ModuleOffset, offsetText, StringComparison.OrdinalIgnoreCase))
+            {
+                updated.Add(old);
+                continue;
+            }
+
+            changed = true;
+            updated.Add(new SavedTelemetryAddress(
+                definition.Key, definition.Key, addressText,
+                values[definition.Value.PayloadIndex], typeName,
+                processId, "sm64coopdx.exe", DateTime.UtcNow, moduleName, offsetText));
+        }
+
+        if (!changed)
+            return;
+
+        Directory.CreateDirectory(_userDataFolder);
+        File.WriteAllText(TelemetryAddressFilePath,
+            JsonSerializer.Serialize(updated, new JsonSerializerOptions { WriteIndented = true }),
+            new UTF8Encoding(false));
     }
 
     private async Task LocateTelemetryVariableAsync(string key, string caption)
@@ -1017,6 +1169,17 @@ internal sealed class MemoryInspectorForm : Form
         {
             _telemetryLocateStatus = "Conecte ao processo SM64CoopDX primeiro.";
             UpdateTelemetryLocateButtons();
+            return;
+        }
+
+        if (_resolvedTelemetryAddresses.TryGetValue(key, out ulong luaAddress))
+        {
+            MessageBox.Show(
+                this,
+                $"O Lua forneceu o endereço nativo de {caption}.\n\nEndereço: 0x{luaAddress:X16}\nBase de MarioState: 0x{_telemetryMarioStateBaseAddress:X16}\nPID: {_selectedPid}\n\nNenhuma varredura geral foi necessária.",
+                "Endereço obtido pelo Lua",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
             return;
         }
 
@@ -1753,6 +1916,7 @@ internal sealed class MemoryInspectorForm : Form
         _selectedPid = item.Id;
         _telemetryFrame = -1;
         _telemetryMarioStateBaseAddress = 0;
+        _telemetryMappedBaseAddress = 0;
         _telemetryLastWriteUtc = DateTime.MinValue;
         _telemetryRawValues.Clear();
         _telemetryLastReadBytes.Clear();
