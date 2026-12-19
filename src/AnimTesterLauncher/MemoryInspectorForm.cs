@@ -63,6 +63,8 @@ internal sealed class MemoryInspectorForm : Form
     private sealed record SavedTelemetryAddress(
         string Key, string Caption, string Address, string Value, string StorageType,
         int ProcessId, string ProcessName, DateTime SavedAtUtc, string ModuleName, string ModuleOffset);
+    private sealed record SavedTelemetryValue(
+        string Key, string Caption, string Value, string StorageType, DateTime SavedAtUtc);
 
     // Offsets from SM64CoopDX's x64 MarioState layout in include/types.h.
     // The bridge transmits MarioState._pointer; every offset is range-checked
@@ -173,6 +175,7 @@ internal sealed class MemoryInspectorForm : Form
     private readonly Label _telemetryStatus = new();
     private readonly Dictionary<string, Label> _telemetryValueLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> _telemetryLocateButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _telemetrySaveButtons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Label> _telemetryMappedLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Label> _telemetryFunctioningLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Control[]> _telemetryStatusRows = new(StringComparer.Ordinal);
@@ -183,6 +186,7 @@ internal sealed class MemoryInspectorForm : Form
     private readonly CheckBox _telemetryDirectRead = new();
     private readonly Label _telemetryAddressCount = new();
     private readonly Dictionary<string, SavedTelemetryAddress> _savedTelemetryAddresses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SavedTelemetryValue> _savedTelemetryValues = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ulong> _resolvedTelemetryAddresses = new(StringComparer.Ordinal);
     private static readonly Color TelemetryRowGreen = Color.FromArgb(25, 66, 39);
     private static readonly Color TelemetryRowYellow = Color.FromArgb(78, 66, 29);
@@ -197,10 +201,12 @@ internal sealed class MemoryInspectorForm : Form
     private string _telemetryLocateStatus = "";
     private string TelemetryAddressFilePath => Path.Combine(_userDataFolder, "coopdx-variable-addresses.json");
     private string LegacyTelemetryAddressFilePath => Path.Combine(_userDataFolder, "sav", "coopdx-variable-addresses.json");
+    private string SavedTelemetryValuesFilePath => Path.Combine(_userDataFolder, "coopdx-saved-values.json");
 
     public MemoryInspectorForm(string userDataFolder)
     {
         _userDataFolder = Path.GetFullPath(userDataFolder);
+        LoadSavedTelemetryValues();
         Text = "AnimTester — Explorador de memória";
         StartPosition = FormStartPosition.CenterParent;
         MinimumSize = new Size(980, 680);
@@ -711,16 +717,17 @@ internal sealed class MemoryInspectorForm : Form
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 5,
+            ColumnCount = 6,
             RowCount = fields.Length,
             BackColor = group.BackColor,
             Padding = new Padding(2)
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
 
         for (int i = 0; i < fields.Length; i++)
         {
@@ -734,6 +741,7 @@ internal sealed class MemoryInspectorForm : Form
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.FromArgb(190, 216, 198),
                 Font = new Font("Segoe UI", 8.2F),
+                AutoEllipsis = true,
                 BackColor = TelemetryNeutral
             };
             var value = new Label
@@ -798,6 +806,25 @@ internal sealed class MemoryInspectorForm : Form
                     "Este é o contador do mod, não um campo de MarioState.");
             }
             table.Controls.Add(locate, 4, i);
+
+            var saveValue = StyledButton(hasMemoryField ? "Salvar" : "—", 76);
+            saveValue.Height = 20;
+            saveValue.Font = new Font("Segoe UI", 7.5F);
+            saveValue.Margin = new Padding(2, 1, 2, 1);
+            saveValue.Enabled = false;
+            if (hasMemoryField)
+            {
+                _telemetrySaveButtons[key] = saveValue;
+                _telemetryToolTip.SetToolTip(saveValue,
+                    "Salva esta variável na lista do Launcher. Depois, clique em Editar para alterar o valor no jogo.");
+                saveValue.Click += (_, _) => SaveOrEditTelemetryValue(key, fields[i].Caption);
+            }
+            else
+            {
+                _telemetryToolTip.SetToolTip(saveValue,
+                    "Este dado é apenas informativo e não pode ser salvo para edição.");
+            }
+            table.Controls.Add(saveValue, 5, i);
         }
 
         group.Controls.Add(table);
@@ -1010,6 +1037,16 @@ internal sealed class MemoryInspectorForm : Form
             bool mapped = _resolvedTelemetryAddresses.ContainsKey(entry.Key);
             entry.Value.Text = mapped ? "Ver endereço" : "Localizar";
             entry.Value.Enabled = available && (mapped || _telemetryRawValues.ContainsKey(entry.Key));
+
+            if (_telemetrySaveButtons.TryGetValue(entry.Key, out Button? saveButton))
+            {
+                bool saved = _savedTelemetryValues.ContainsKey(entry.Key);
+                saveButton.Text = saved ? "Editar" : "Salvar";
+                saveButton.Enabled = available && mapped && _telemetryRawValues.ContainsKey(entry.Key);
+                _telemetryToolTip.SetToolTip(saveButton, saved
+                    ? "Variável salva. Clique para abrir o editor e gravar um novo valor no SM64CoopDX."
+                    : "Salva esta variável como um atalho editável no Launcher.");
+            }
         }
     }
 
@@ -1498,6 +1535,210 @@ internal sealed class MemoryInspectorForm : Form
         return confirmed;
     }
 
+    private void LoadSavedTelemetryValues()
+    {
+        if (!File.Exists(SavedTelemetryValuesFilePath))
+            return;
+
+        try
+        {
+            List<SavedTelemetryValue> saved =
+                JsonSerializer.Deserialize<List<SavedTelemetryValue>>(File.ReadAllText(SavedTelemetryValuesFilePath))
+                ?? new List<SavedTelemetryValue>();
+            foreach (SavedTelemetryValue item in saved)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Key)
+                    && TelemetryFieldDefinitions.ContainsKey(item.Key))
+                    _savedTelemetryValues[item.Key] = item;
+            }
+        }
+        catch (Exception ex)
+        {
+            _telemetryLocateStatus = "Não foi possível carregar a lista de valores salvos: " + ex.Message;
+        }
+    }
+
+    private void PersistSavedTelemetryValues()
+    {
+        Directory.CreateDirectory(_userDataFolder);
+        string temporaryPath = SavedTelemetryValuesFilePath + ".tmp";
+        try
+        {
+            SavedTelemetryValue[] saved = _savedTelemetryValues.Values
+                .OrderBy(item => item.Caption, StringComparer.CurrentCultureIgnoreCase)
+                .ToArray();
+            File.WriteAllText(temporaryPath,
+                JsonSerializer.Serialize(saved, new JsonSerializerOptions { WriteIndented = true }),
+                new UTF8Encoding(false));
+            File.Move(temporaryPath, SavedTelemetryValuesFilePath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+                File.Delete(temporaryPath);
+        }
+    }
+
+    private static int GetTelemetryScanTypeIndex(TelemetryStorageType storageType) => storageType switch
+    {
+        TelemetryStorageType.UInt8 => 0,
+        TelemetryStorageType.UInt16 => 1,
+        TelemetryStorageType.UInt32 => 2,
+        TelemetryStorageType.Float32 => 4,
+        TelemetryStorageType.Int8 => 6,
+        TelemetryStorageType.Int16 => 7,
+        _ => -1
+    };
+
+    private bool TryGetValidatedTelemetryField(
+        string key, out ulong address, out byte[] currentBytes, out string currentValue, out string error)
+    {
+        address = 0;
+        currentBytes = Array.Empty<byte>();
+        currentValue = "";
+        error = "";
+
+        if (!TelemetryFieldDefinitions.TryGetValue(key, out TelemetryFieldDefinition? definition)
+            || !_resolvedTelemetryAddresses.TryGetValue(key, out address))
+        {
+            error = "O endereço desta variável ainda não está mapeado. Use Localizar e aguarde a validação.";
+            return false;
+        }
+
+        if (_processHandle == IntPtr.Zero || _selectedPid <= 0)
+        {
+            error = "Conecte ao processo SM64CoopDX antes de salvar ou editar uma variável.";
+            return false;
+        }
+
+        if (_telemetryFrame < 0 || DateTime.UtcNow - _telemetryLastWriteUtc > TimeSpan.FromSeconds(3)
+            || !_telemetryRawValues.TryGetValue(key, out string? telemetryValue))
+        {
+            error = "A telemetria não está atualizada. Aguarde uma amostra AO VIVO antes de continuar.";
+            return false;
+        }
+
+        if (!TryBuildTelemetryPattern(definition.StorageType, telemetryValue,
+            out TelemetryPattern pattern, out string patternError))
+        {
+            error = "Não foi possível validar o valor recebido do Lua: " + patternError;
+            return false;
+        }
+
+        int width = GetTelemetryWidth(definition.StorageType);
+        currentBytes = new byte[width];
+        bool readOk = ReadProcessMemory(_processHandle,
+            new IntPtr(unchecked((long)address)), currentBytes, (UIntPtr)width, out UIntPtr bytesRead);
+        if (!readOk || bytesRead.ToUInt64() != (ulong)width)
+        {
+            error = $"Não foi possível ler o endereço 0x{address:X16}. Erro Win32: {Marshal.GetLastWin32Error()}.";
+            currentBytes = Array.Empty<byte>();
+            return false;
+        }
+
+        if (!MatchesTelemetryPattern(currentBytes, 0, pattern))
+        {
+            error = "O valor da memória não coincide com a telemetria recente. Nenhuma alteração foi feita; aguarde a próxima amostra e tente novamente.";
+            currentBytes = Array.Empty<byte>();
+            return false;
+        }
+
+        int typeIndex = GetTelemetryScanTypeIndex(definition.StorageType);
+        if (typeIndex < 0)
+        {
+            error = "Tipo desta variável não pode ser editado.";
+            currentBytes = Array.Empty<byte>();
+            return false;
+        }
+
+        currentValue = FormatValue(currentBytes, 0, typeIndex);
+        return true;
+    }
+
+    private void SaveOrEditTelemetryValue(string key, string caption)
+    {
+        if (_savedTelemetryValues.ContainsKey(key))
+            EditSavedTelemetryValue(key, caption);
+        else
+            SaveTelemetryValue(key, caption);
+    }
+
+    private void SaveTelemetryValue(string key, string caption)
+    {
+        if (!TryGetValidatedTelemetryField(key, out ulong address, out _, out string currentValue, out string error))
+        {
+            MessageBox.Show(this, error, "Não foi possível salvar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        TelemetryFieldDefinition definition = TelemetryFieldDefinitions[key];
+        _savedTelemetryValues[key] = new SavedTelemetryValue(
+            key, caption, currentValue, GetTelemetryStorageName(definition.StorageType), DateTime.UtcNow);
+        try
+        {
+            PersistSavedTelemetryValues();
+        }
+        catch (Exception ex)
+        {
+            _savedTelemetryValues.Remove(key);
+            MessageBox.Show(this, "Não foi possível gravar a lista de valores salvos.\n" + ex.Message,
+                "Falha ao salvar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            UpdateTelemetryLocateButtons();
+            return;
+        }
+
+        _telemetryLocateStatus = $"{caption}: valor salvo para edição posterior (atual: {currentValue}).";
+        UpdateTelemetryLocateButtons();
+        MessageBox.Show(this,
+            $"Variável salva: {caption}\nValor registrado: {currentValue}\nEndereço validado: 0x{address:X16}\n\nO valor do jogo ainda não foi alterado. Clique em Editar para abrir o editor; a gravação exigirá Permitir edição e confirmação.",
+            "Valor salvo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void EditSavedTelemetryValue(string key, string caption)
+    {
+        if (!TryGetValidatedTelemetryField(key, out ulong address, out _, out string currentValue, out string error))
+        {
+            MessageBox.Show(this, error, "Não foi possível editar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!_allowMemoryEdits.Checked)
+        {
+            MessageBox.Show(this,
+                "Para gravar o novo valor no jogo, primeiro marque Permitir edição. O Launcher exibirá o aviso de risco antes de habilitar a escrita.",
+                "Edição desabilitada", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        TelemetryFieldDefinition definition = TelemetryFieldDefinitions[key];
+        int typeIndex = GetTelemetryScanTypeIndex(definition.StorageType);
+        string? writtenValue = EditMemoryValue(address, typeIndex, currentValue);
+        if (writtenValue is null)
+            return;
+
+        SavedTelemetryValue previous = _savedTelemetryValues[key];
+        _savedTelemetryValues[key] = previous with
+        {
+            Value = writtenValue,
+            SavedAtUtc = DateTime.UtcNow
+        };
+        try
+        {
+            PersistSavedTelemetryValues();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "O jogo recebeu a gravação, mas não foi possível atualizar o valor registrado no arquivo de salvos.\n" + ex.Message,
+                "Aviso ao atualizar salvo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        if (TryGetSearchBytes(writtenValue, typeIndex, out byte[] writtenBytes, out _, out _))
+            SetTelemetryValue(key, FormatDirectTelemetryValue(key, definition.StorageType, writtenBytes));
+        _telemetryLocateStatus = $"{caption}: valor gravado em 0x{address:X16}.";
+        RefreshTelemetryMemoryHealth();
+    }
+
     private List<SavedTelemetryAddress> ReadSavedTelemetryAddressFile()
     {
         string sourcePath = File.Exists(TelemetryAddressFilePath)
@@ -1700,6 +1941,11 @@ internal sealed class MemoryInspectorForm : Form
         {
             locateButton.BackColor = background;
             locateButton.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.12f);
+        }
+        if (_telemetrySaveButtons.TryGetValue(key, out Button? saveButton))
+        {
+            saveButton.BackColor = background;
+            saveButton.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.12f);
         }
     }
 
@@ -2592,18 +2838,18 @@ internal sealed class MemoryInspectorForm : Form
         }
     }
 
-    private void EditMemoryValue(ulong address, int typeIndex, string currentValue)
+    private string? EditMemoryValue(ulong address, int typeIndex, string currentValue)
     {
         if (!_allowMemoryEdits.Checked || _processHandle == IntPtr.Zero)
         {
             _status.Text = "A edição está desativada. Marque Permitir edição primeiro.";
-            return;
+            return null;
         }
 
         if (typeIndex < 0 || typeIndex > 9)
         {
             _status.Text = "Tipo de valor inválido.";
-            return;
+            return null;
         }
 
         string typeName = _dataType.Items[typeIndex]?.ToString() ?? "Byte";
@@ -2663,7 +2909,7 @@ internal sealed class MemoryInspectorForm : Form
         valueBox.SelectAll();
 
         if (editor.ShowDialog(this) != DialogResult.OK)
-            return;
+            return null;
 
         string newValue = valueBox.Text.Trim();
         if (!TryGetSearchBytes(newValue, typeIndex, out byte[] bytes,
@@ -2671,7 +2917,7 @@ internal sealed class MemoryInspectorForm : Form
         {
             _status.Text = parseError;
             MessageBox.Show(this, parseError, "Valor inválido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
+            return null;
         }
 
         DialogResult confirmation = MessageBox.Show(
@@ -2682,15 +2928,16 @@ internal sealed class MemoryInspectorForm : Form
             MessageBoxIcon.Warning);
 
         if (confirmation != DialogResult.Yes)
-            return;
+            return null;
 
         if (!TryWriteMemory(address, bytes))
-            return;
+            return null;
 
         UpdateScanSnapshots(address, bytes);
         _status.Text = $"Gravados {bytes.Length} byte(s) em 0x{address:X16}.";
         if (_tabs.SelectedIndex == 1)
             ReadMemoryAtAddress();
+        return newValue;
     }
 
     private bool TryWriteMemory(ulong address, byte[] bytes)
