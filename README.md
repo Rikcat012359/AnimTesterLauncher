@@ -15,7 +15,7 @@ Launcher para Windows que inicia o executável original do SM64CoopDX e baixa os
 - Gate de sincronização: comando, controles e HUD do Anim-Tester ficam indisponíveis até o jogador local estar conectado e a área atual estar sincronizada.
 - Votação de autorização no chat público: 75% de aprovação, prazo de 30 segundos, um voto por jogador e expiração quando a composição da sala muda.
 - Monitoramento do processo `sm64coopdx.exe` e botão para focar a janela do jogo.
-- Preparação de scripts Lua para execução no estado Lua do jogo pelo comando nativo `/luaf` (somente EXEs `DEVELOPMENT=1`), sem criar uma entrada de mod.
+- Ativação automática dos mods instalados usando a opção oficial `--enable-mod` do próprio SM64CoopDX; não depende de `/luaf` nem cria mod-reserva.
 - Simulador local de 100% de aprovação para testar a interface do Launcher, sem enviar votos.
 - Comando de teste solo `/anim-test-simulate-approval`, bloqueado quando há mais de um jogador conectado.
 - Speedometer independente: lê `gMarioStates[0].forwardVel` e desenha apenas o HUD; não altera ações, velocidades ou física do Mario.
@@ -30,7 +30,7 @@ Launcher para Windows que inicia o executável original do SM64CoopDX e baixa os
 5. Confirme a pasta AppData que o jogo realmente utiliza.
 6. Clique em **Atualizar mods + iniciar jogo**. O Launcher baixa e verifica os dois scripts do GitHub; depois abre o jogo. Mesmo que o download falhe, ele inicia o SM64CoopDX e preserva as versões locais anteriores.
 7. O botão **Iniciar SM64CoopDX** inicia o jogo imediatamente, sem depender de conexão com a internet. Para carregar atualizações recém-instaladas, reinicie o jogo.
-8. No jogo, abra **Mods & Gamemodes** e habilite **Anim-Tester** e **Speedometer** separadamente. Ao entrar na partida, o Anim-Tester aguarda a sincronização da área; o Speedometer exibe seu HUD local assim que o estado do Mario local estiver disponível.
+8. O Launcher inicia o jogo com `--enable-mod anim-tester` e ativa também Speedometer e Memory Bridge quando estiverem instalados. Não é necessário habilitar os mods manualmente em **Mods & Gamemodes**. Entre em uma partida, aguarde a sincronização e use `/anim-test`.
 9. Use `/anim-test` ou `Z + D-pad Down` para iniciar a solicitação de autorização.
 10. O mod mostra uma linha pronta. Envie essa linha manualmente no chat público; os demais jogadores respondem com `!ANIMYES código` ou `!ANIMNO código`.
 11. O teste só é liberado quando pelo menos 75% dos jogadores conectados aprovam. Depois da aprovação, use `/anim-test` novamente para abrir o menu.
@@ -81,13 +81,15 @@ Ao criar uma tag `v*`, o workflow também publica um Release com o ZIP do launch
 
 ## Carregamento remoto do GitHub
 
-O Launcher busca os scripts de URLs `raw.githubusercontent.com` presas a commits específicos. Antes de gravar qualquer arquivo, calcula o Git blob ID (identificador SHA-1 do objeto Git) e compara com o ID esperado, além de verificar metadados e funções essenciais. Os dois scripts são baixados e verificados antes de substituir os arquivos locais. O Anim-Tester e o Speedometer continuam sendo mods normais, carregados por **Mods & Gamemodes**. Já o botão **Executar Lua no jogo** usa o comando interno `/luaf` do SM64CoopDX quando esse comando está presente no executável. O Launcher salva o snippet em `%LocalAppData%\AnimTesterLauncher\runtime-scripts`, fora de `mods/`, copia `/luaf <caminho>` e pede ao usuário para colá-lo no chat do jogo. A execução acontece na VM Lua da instância atual, sem reiniciar o jogo e sem registrar um mod separado. O código não é enviado aos outros jogadores. As revisões remotas dos mods incluídos só mudam quando o Launcher é atualizado com novos commits e IDs aprovados.
+O Launcher busca os scripts de URLs `raw.githubusercontent.com` presas a commits específicos. Antes de gravar qualquer arquivo, calcula o Git blob ID (identificador SHA-1 do objeto Git) e compara com o ID esperado, além de verificar metadados e funções essenciais. Os scripts são baixados e verificados antes de substituir os arquivos locais. O Anim-Tester e o Speedometer continuam sendo mods normais, carregados pela pasta `mods/` do próprio jogo. O botão **Rodar Anim-Tester** inicia `sm64coopdx.exe` com `--enable-mod anim-tester` (e ativa Speedometer/Memory Bridge quando estiverem instalados). Isso usa o carregador oficial do jogo, não cria uma pasta de mod-reserva e não depende de `/luaf`. Como o SM64CoopDX carrega mods durante a inicialização, uma sessão já aberta precisa ser fechada e reiniciada pelo Launcher. As revisões remotas dos mods incluídos só mudam quando o Launcher é atualizado com novos commits e IDs aprovados.
 
 ## Integração e limites técnicos
 
-O comando `/lua` e o comando `/luaf` estão definidos em `src/pc/dev/chat.c`, dentro de `#ifdef DEVELOPMENT`; `/luaf` chama `smlua_exec_file`, que executa o arquivo no estado Lua do próprio jogo. O `Makefile` define `DEVELOPMENT ?= 0` por padrão, e o workflow oficial de build chama `make` sem substituir esse valor. Por isso, a execução sem mod separado só funciona em executáveis de desenvolvimento. O Launcher detecta o marcador `/luaf ` no EXE e desativa essa rota quando ele não existe.
+O Launcher não usa `/lua` nem `/luaf` para carregar o Anim-Tester. Esses comandos não estão disponíveis nos executáveis Release comuns. Em vez disso, ele passa a opção oficial `--enable-mod` para o próprio SM64CoopDX, usando os nomes relativos reais dos diretórios (`anim-tester`, `speedometer` e `coopdx-memory-bridge`). O jogo continua carregando cada script pelo seu sistema normal de mods, com o contexto isolado e as APIs esperadas pelo mod.
 
-A execução via `/luaf` não é idêntica a carregar um mod completo: o script é executado no contexto Lua global, não no ambiente isolado e associado a um mod. Recursos que exigem um mod ativo, `require`/ModFS ou contexto próprio podem não funcionar. O código fica no computador local e não é distribuído automaticamente para outros jogadores. O Launcher não injeta DLL, não altera a memória do processo, não falsifica votos nem ignora regras do servidor. Use apenas código conhecido e obtenha autorização dos participantes antes de testar em multiplayer. Consulte [docs/controller-and-test-mode.md](docs/controller-and-test-mode.md).
+A opção `--enable-mod` só é aplicada na inicialização. Portanto, não é possível carregar um mod novo numa sessão que já está aberta: é preciso fechar e iniciar o jogo pelo Launcher. O código dos mods não é enviado automaticamente a outros jogadores. O Launcher não injeta DLL, não altera a memória do processo, não falsifica votos nem ignora regras do servidor. Use apenas código conhecido e obtenha autorização dos participantes antes de testar em multiplayer. Consulte [docs/controller-and-test-mode.md](docs/controller-and-test-mode.md).
+
+
 
 ## Estrutura
 
