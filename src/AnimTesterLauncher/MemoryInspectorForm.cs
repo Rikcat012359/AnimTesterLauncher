@@ -1057,6 +1057,7 @@ internal sealed class MemoryInspectorForm : Form
             if (!IsDisposed)
             {
                 _processes.Enabled = true;
+                RefreshDirectTelemetryAvailability();
                 UpdateTelemetryLocateButtons();
                 if (_tabs.SelectedIndex == 3)
                     RefreshCoopDxTelemetry();
@@ -1550,6 +1551,7 @@ internal sealed class MemoryInspectorForm : Form
             _selectedPid = 0;
             SetEditToggle(false);
             _allowMemoryEdits.Enabled = false;
+            RefreshDirectTelemetryAvailability();
             _status.Text = "Nenhum processo sm64coopdx.exe encontrado.";
             _scanStatus.Text = "Abra o SM64CoopDX e clique em Atualizar.";
             _memoryText.Clear();
