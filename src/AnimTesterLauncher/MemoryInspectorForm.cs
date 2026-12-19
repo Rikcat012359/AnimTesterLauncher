@@ -1641,9 +1641,10 @@ internal sealed class MemoryInspectorForm : Form
             return false;
         }
 
+        string? telemetryValue = null;
         bool fresh = _telemetryFrame >= 0
             && DateTime.UtcNow - _telemetryLastWriteUtc <= TimeSpan.FromSeconds(3)
-            && _telemetryRawValues.TryGetValue(key, out string? telemetryValue);
+            && _telemetryRawValues.TryGetValue(key, out telemetryValue);
 
         if (fresh)
         {
