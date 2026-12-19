@@ -542,10 +542,10 @@ public sealed class MainForm : Form
         if (!LuaRuntimeExecutor.SupportsNativeFileExecution(executablePath))
         {
             const string unavailableMessage =
-                "Este sm64coopdx.exe não contém o comando interno /luaf.\\r\\n\\r\\n" +
+                "Este sm64coopdx.exe não contém o comando interno /luaf.\r\n\r\n" +
                 "O código-fonte do SM64CoopDX coloca /lua e /luaf dentro de #ifdef DEVELOPMENT. " +
-                "O Makefile padrão usa DEVELOPMENT=0; por isso, o executável comum de Release não oferece essa execução direta.\\r\\n\\r\\n" +
-                "Para executar Lua sem criar um mod separado, é necessário usar um SM64CoopDX compilado com DEVELOPMENT=1 (o alvo 'make dev' do projeto).\\r\\n\\r\\n" +
+                "O Makefile padrão usa DEVELOPMENT=0; por isso, o executável comum de Release não oferece essa execução direta.\r\n\r\n" +
+                "Para executar Lua sem criar um mod separado, é necessário usar um SM64CoopDX compilado com DEVELOPMENT=1 (o alvo 'make dev' do projeto).\r\n\r\n" +
                 "Nenhum arquivo foi instalado em mods/ e o Launcher não vai criar um mod-reserva como alternativa.";
             MessageBox.Show(this, unavailableMessage, "Execução Lua nativa indisponível",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -564,7 +564,7 @@ public sealed class MainForm : Form
             return;
         }
 
-        if (source.IndexOf('\\0') >= 0)
+        if (source.IndexOf('\0') >= 0)
         {
             MessageBox.Show(this, "O script contém caracteres nulos e não pode ser executado.",
                 "Arquivo inválido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -581,13 +581,13 @@ public sealed class MainForm : Form
         }
 
         const string safetyWarning =
-            "O Launcher vai preparar o script para execução pelo comando nativo /luaf do SM64CoopDX.\\r\\n\\r\\n" +
+            "O Launcher vai preparar o script para execução pelo comando nativo /luaf do SM64CoopDX.\r\n\r\n" +
             "O código será executado no estado Lua real da instância atual do jogo, fora do carregador normal de mods. " +
-            "Ele não será listado em Mods & Gamemodes e não será enviado aos outros jogadores.\\r\\n\\r\\n" +
+            "Ele não será listado em Mods & Gamemodes e não será enviado aos outros jogadores.\r\n\r\n" +
             "A execução direta usa o contexto Lua global, não o ambiente isolado de um mod. Scripts que dependem de contexto próprio de mod, " +
-            "de require/ModFS ou de funções que exigem um mod ativo podem não funcionar como um mod completo.\\r\\n\\r\\n" +
+            "de require/ModFS ou de funções que exigem um mod ativo podem não funcionar como um mod completo.\r\n\r\n" +
             "Código Lua pode alterar a partida, causar erros ou travar o jogo. O Launcher não audita o conteúdo. " +
-            "Use apenas código próprio ou revisado, teste em sala privada e obtenha autorização dos participantes antes de usar em multiplayer.\\r\\n\\r\\n" +
+            "Use apenas código próprio ou revisado, teste em sala privada e obtenha autorização dos participantes antes de usar em multiplayer.\r\n\r\n" +
             "Depois, abra o chat dentro do jogo, cole o comando copiado com Ctrl+V e pressione Enter. Deseja continuar?";
         if (MessageBox.Show(this, safetyWarning, "Aviso: execução Lua no jogo",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
@@ -609,10 +609,10 @@ public sealed class MainForm : Form
 
             GameProcessMonitor.GetStatusText(out bool gameIsRunning);
             string message =
-                "Script preparado para execução nativa.\\r\\n\\r\\n" +
-                "Arquivo temporário: " + prepared.FilePath + "\\r\\n" +
-                (commandCopied ? "Comando /luaf copiado para a área de transferência.\\r\\n" : "Não foi possível copiar automaticamente o comando.\\r\\n") +
-                "Comando: " + prepared.ChatCommand + "\\r\\n\\r\\n";
+                "Script preparado para execução nativa.\r\n\r\n" +
+                "Arquivo temporário: " + prepared.FilePath + "\r\n" +
+                (commandCopied ? "Comando /luaf copiado para a área de transferência.\r\n" : "Não foi possível copiar automaticamente o comando.\r\n") +
+                "Comando: " + prepared.ChatCommand + "\r\n\r\n";
 
             if (gameIsRunning)
             {
@@ -634,7 +634,7 @@ public sealed class MainForm : Form
         {
             WriteLauncherLog("Could not prepare a native Lua runtime script.", ex);
             MessageBox.Show(this,
-                "Não foi possível preparar o script para execução nativa.\\r\\n" + ex.Message,
+                "Não foi possível preparar o script para execução nativa.\r\n" + ex.Message,
                 "Falha ao preparar Lua", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
@@ -829,7 +829,7 @@ private sealed class LuaCodeImportDialog : Form
             Dock = DockStyle.Fill,
             Text =
                 "Cole um script Lua ou abra um arquivo .lua.\r\n" +
-                "O código será instalado como um mod separado; o Launcher não executa nem valida o script diretamente.",
+                "O código será salvo fora de mods/; o Launcher copiará o comando nativo /luaf para executar no jogo.",
             ForeColor = Color.FromArgb(190, 216, 198),
             TextAlign = ContentAlignment.MiddleLeft
         };
