@@ -149,7 +149,7 @@ internal sealed class MemoryInspectorForm : Form
     private readonly ListBox _regions = new();
     private readonly TextBox _address = new();
     private readonly NumericUpDown _length = new();
-    private readonly TextBox _memoryText = new();
+    private readonly RichTextBox _memoryText = new();
     private readonly Label _status = new();
     private readonly ComboBox _dataType = new();
     private readonly ComboBox _scanScope = new();
@@ -161,9 +161,13 @@ internal sealed class MemoryInspectorForm : Form
     private readonly TextBox _nextScanValueTo = new();
     private readonly ListBox _results = new();
     private readonly Label _scanStatus = new();
-    private readonly Button _firstScan = new();
-    private readonly Button _nextScan = new();
-    private readonly Button _newScan = new();
+    private readonly ToolStripMenuItem _firstScanAction = new("▶  Primeira varredura");
+    private readonly ToolStripMenuItem _nextScanAction = new("⟳  Próxima varredura");
+    private readonly ToolStripMenuItem _newScanAction = new("↺  Nova varredura");
+    private readonly ToolStripMenuItem _editSelectedScanResultAction = new("✎  Editar selecionado");
+    private ToolStripMenuItem? _editMemoryModeAction;
+    private ToolStripMenuItem? _memoryEditByteAction;
+    private readonly Label _memoryModeIndicator = new();
     private readonly List<MemoryRegion> _knownRegions = new();
     private readonly List<ScanCandidate> _candidates = new();
     private IntPtr _processHandle = IntPtr.Zero;
@@ -174,8 +178,9 @@ internal sealed class MemoryInspectorForm : Form
     private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 250 };
     private readonly Label _telemetryStatus = new();
     private readonly Dictionary<string, Label> _telemetryValueLabels = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Button> _telemetryLocateButtons = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Button> _telemetrySaveButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ToolStripMenuItem> _telemetryLocateActions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ToolStripMenuItem> _telemetrySaveActions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _telemetryActionButtons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Label> _telemetryMappedLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Label> _telemetryFunctioningLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Control[]> _telemetryStatusRows = new(StringComparer.Ordinal);
@@ -278,14 +283,50 @@ internal sealed class MemoryInspectorForm : Form
         var refresh = StyledButton("Atualizar", 95);
         refresh.Click += (_, _) => RefreshProcesses();
         processBar.Controls.Add(refresh);
-        _allowMemoryEdits.Text = "Permitir edição";
-        _allowMemoryEdits.AutoSize = true;
-        _allowMemoryEdits.Margin = new Padding(12, 7, 4, 0);
-        _allowMemoryEdits.ForeColor = Color.FromArgb(255, 202, 120);
-        _allowMemoryEdits.BackColor = BackColor;
         _allowMemoryEdits.Enabled = false;
         _allowMemoryEdits.CheckedChanged += (_, _) => ToggleMemoryEditMode();
-        processBar.Controls.Add(_allowMemoryEdits);
+        _allowMemoryEdits.CheckedChanged += (_, _) =>
+        {
+            if (_editMemoryModeAction is not null
+                && _editMemoryModeAction.Checked != _allowMemoryEdits.Checked)
+                _editMemoryModeAction.Checked = _allowMemoryEdits.Checked;
+            if (_memoryEditByteAction is not null)
+                _memoryEditByteAction.Enabled = _allowMemoryEdits.Checked;
+            UpdateMemoryModeUi();
+            UpdateScanActionStates();
+        };
+
+        var processActions = CreateActionsMenu("Ações do processo");
+        AddActionMenuItem(processActions, "↻  Atualizar lista de processos",
+            (_, _) => RefreshProcesses());
+        processActions.Items.Add(new ToolStripSeparator());
+        _editMemoryModeAction = new ToolStripMenuItem("Permitir edição")
+        {
+            CheckOnClick = true,
+            Checked = _allowMemoryEdits.Checked,
+            ForeColor = Color.FromArgb(255, 210, 145),
+            Padding = new Padding(10, 7, 10, 7),
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold)
+        };
+        _editMemoryModeAction.CheckedChanged += (_, _) =>
+        {
+            if (_allowMemoryEdits.Checked != _editMemoryModeAction.Checked)
+                _allowMemoryEdits.Checked = _editMemoryModeAction.Checked;
+        };
+        processActions.Items.Add(_editMemoryModeAction);
+
+        var processActionsButton = StyledActionsButton(processActions, 108);
+        processActionsButton.Margin = new Padding(10, 1, 5, 0);
+        processBar.Controls.Add(processActionsButton);
+
+        _memoryModeIndicator.AutoSize = false;
+        _memoryModeIndicator.Size = new Size(142, 27);
+        _memoryModeIndicator.Margin = new Padding(5, 4, 4, 0);
+        _memoryModeIndicator.TextAlign = ContentAlignment.MiddleCenter;
+        _memoryModeIndicator.Font = new Font("Segoe UI Semibold", 8F, FontStyle.Bold);
+        _memoryModeIndicator.BorderStyle = BorderStyle.FixedSingle;
+        processBar.Controls.Add(_memoryModeIndicator);
+        UpdateMemoryModeUi();
         root.Controls.Add(processBar, 0, 1);
 
         _tabs.Dock = DockStyle.Fill;
@@ -309,6 +350,15 @@ internal sealed class MemoryInspectorForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+
+        _firstScanAction.Click += async (_, _) => await RunScanAsync(false);
+        _nextScanAction.Click += async (_, _) => await RunScanAsync(true);
+        _newScanAction.Click += (_, _) => ResetScan();
+        _editSelectedScanResultAction.Click += (_, _) =>
+        {
+            if (_results.SelectedItem is ScanResult result)
+                EditMemoryValue(result.Address, _dataType.SelectedIndex, result.Value);
+        };
 
         var firstRow = new FlowLayoutPanel
         {
@@ -364,10 +414,6 @@ internal sealed class MemoryInspectorForm : Form
         StyleControl(_scanValueTo);
         firstRow.Controls.Add(_scanValueTo);
 
-        _firstScan.Text = "Primeira varredura";
-        StyleButton(_firstScan, 140);
-        _firstScan.Click += async (_, _) => await RunScanAsync(false);
-        firstRow.Controls.Add(_firstScan);
         layout.Controls.Add(firstRow, 0, 0);
 
         var nextRow = new FlowLayoutPanel
@@ -400,34 +446,18 @@ internal sealed class MemoryInspectorForm : Form
         StyleControl(_nextScanValueTo);
         nextRow.Controls.Add(_nextScanValueTo);
 
-        _nextScan.Text = "Próxima varredura";
-        StyleButton(_nextScan, 145);
-        _nextScan.Enabled = false;
-        _nextScan.Click += async (_, _) => await RunScanAsync(true);
-        nextRow.Controls.Add(_nextScan);
 
-        _newScan.Text = "Nova varredura";
-        StyleButton(_newScan, 120);
-        _newScan.Click += (_, _) => ResetScan();
-        nextRow.Controls.Add(_newScan);
+        var scanActions = CreateActionsMenu("Ações da varredura");
+        scanActions.Items.Add(_firstScanAction);
+        scanActions.Items.Add(_nextScanAction);
+        scanActions.Items.Add(new ToolStripSeparator());
+        scanActions.Items.Add(_newScanAction);
+        scanActions.Items.Add(new ToolStripSeparator());
+        scanActions.Items.Add(_editSelectedScanResultAction);
+        nextRow.Controls.Add(StyledActionsButton(scanActions, 112));
 
-        var editResult = StyledButton("Editar selecionado", 145);
-        editResult.Enabled = false;
-        editResult.Click += (_, _) =>
-        {
-            if (_results.SelectedItem is ScanResult result)
-                EditMemoryValue(result.Address, _dataType.SelectedIndex, result.Value);
-        };
-        _results.SelectedIndexChanged += (_, _) =>
-        {
-            editResult.Enabled = _results.SelectedItem is ScanResult && _allowMemoryEdits.Checked;
-        };
-        _allowMemoryEdits.CheckedChanged += (_, _) =>
-        {
-            editResult.Enabled = _results.SelectedItem is ScanResult && _allowMemoryEdits.Checked;
-        };
-        nextRow.Controls.Add(editResult);
-        layout.Controls.Add(nextRow, 0, 1);
+        _results.SelectedIndexChanged += (_, _) => UpdateScanActionStates();
+        layout.Controls.Add(nextRow, 0, 1);        layout.Controls.Add(nextRow, 0, 1);
 
         _results.Dock = DockStyle.Fill;
         _results.BackColor = Color.FromArgb(7, 12, 9);
@@ -468,54 +498,107 @@ internal sealed class MemoryInspectorForm : Form
         var page = NewTab("Visualizador de memória");
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
-            Padding = new Padding(10), BackColor = page.BackColor
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4,
+            Padding = new Padding(12), BackColor = page.BackColor
         };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
 
+        var heading = new Panel { Dock = DockStyle.Fill, BackColor = page.BackColor };
+        heading.Controls.Add(new Label
+        {
+            Text = "VISUALIZADOR DE MEMÓRIA",
+            AutoSize = true,
+            Location = new Point(2, 0),
+            Font = new Font("Segoe UI Semibold", 14F, FontStyle.Bold),
+            ForeColor = Color.FromArgb(105, 220, 150)
+        });
+        heading.Controls.Add(new Label
+        {
+            Text = "Inspecione uma região por endereço hexadecimal e leia os bytes em grupos.",
+            AutoSize = true,
+            Location = new Point(4, 29),
+            ForeColor = Color.FromArgb(155, 180, 163),
+            Font = new Font("Segoe UI", 8.5F)
+        });
+        layout.Controls.Add(heading, 0, 0);
+
+        var controlsPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(15, 25, 19),
+            Padding = new Padding(8),
+            BorderStyle = BorderStyle.FixedSingle
+        };
         var bar = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill, WrapContents = false, BackColor = page.BackColor,
-            Padding = new Padding(0, 4, 0, 0)
+            Dock = DockStyle.Fill,
+            WrapContents = false,
+            BackColor = controlsPanel.BackColor,
+            Padding = new Padding(2, 7, 2, 0)
         };
-        bar.Controls.Add(StyledLabel("Endereço:"));
-        _address.Width = 210;
+        bar.Controls.Add(StyledLabel("ENDEREÇO (HEX):"));
+        _address.Width = 245;
         _address.Text = "0x0";
+        _address.PlaceholderText = "Ex.: 0x7FF600001000";
         StyleControl(_address);
+        _address.Height = 29;
         bar.Controls.Add(_address);
-        bar.Controls.Add(StyledLabel("Bytes:"));
+
+        bar.Controls.Add(StyledLabel("TAMANHO (BYTES):"));
         _length.Minimum = 16;
         _length.Maximum = 512;
         _length.Increment = 16;
         _length.Value = 128;
-        _length.Width = 65;
+        _length.Width = 80;
         StyleControl(_length);
         bar.Controls.Add(_length);
-        var read = StyledButton("Ler memória", 110);
-        read.Click += (_, _) => ReadMemoryAtAddress();
-        bar.Controls.Add(read);
-        layout.Controls.Add(bar, 0, 0);
+
+        var memoryActions = CreateActionsMenu("Ações do visualizador");
+        AddActionMenuItem(memoryActions, "↻  Ler memória", (_, _) => ReadMemoryAtAddress());
+        memoryActions.Items.Add(new ToolStripSeparator());
+        _memoryEditByteAction = AddActionMenuItem(
+            memoryActions,
+            "✎  Editar byte selecionado",
+            (_, _) => TryEditSelectedMemoryByte(),
+            _allowMemoryEdits.Checked);
+        var actionsButton = StyledActionsButton(memoryActions, 112);
+        actionsButton.Margin = new Padding(8, 0, 2, 0);
+        bar.Controls.Add(actionsButton);
+        controlsPanel.Controls.Add(bar);
+        layout.Controls.Add(controlsPanel, 0, 1);
 
         _memoryText.Dock = DockStyle.Fill;
         _memoryText.Multiline = true;
         _memoryText.ReadOnly = true;
         _memoryText.WordWrap = false;
-        _memoryText.ScrollBars = ScrollBars.Both;
-        _memoryText.BackColor = Color.FromArgb(7, 12, 9);
+        _memoryText.ScrollBars = RichTextBoxScrollBars.Both;
+        _memoryText.BackColor = Color.FromArgb(7, 13, 10);
         _memoryText.ForeColor = Color.FromArgb(143, 232, 164);
         _memoryText.BorderStyle = BorderStyle.FixedSingle;
-        _memoryText.Font = new Font("Consolas", 10F);
+        _memoryText.Font = new Font("Consolas", 10.5F);
         _memoryText.Cursor = Cursors.Hand;
+        _memoryText.HideSelection = false;
+        _memoryText.DetectUrls = false;
         _memoryText.MouseDoubleClick += (_, e) => TryEditByteAtPosition(e.Location);
-        layout.Controls.Add(_memoryText, 0, 1);
+        _memoryText.ContextMenuStrip = memoryActions;
+        layout.Controls.Add(_memoryText, 0, 2);
 
+        var statusPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(17, 27, 21),
+            Padding = new Padding(8, 0, 8, 0)
+        };
         _status.Dock = DockStyle.Fill;
         _status.TextAlign = ContentAlignment.MiddleLeft;
-        _status.ForeColor = Color.FromArgb(151, 177, 158);
-        _status.Text = "Duplo clique em um byte hexadecimal para editá-lo. Primeiro, habilite Permitir edição.";
-        layout.Controls.Add(_status, 0, 2);
+        _status.ForeColor = Color.FromArgb(164, 190, 171);
+        _status.Font = new Font("Segoe UI", 8.5F);
+        _status.Text = "Informe um endereço e use Ações > Ler memória. Duplo clique em um byte hexadecimal para editá-lo.";
+        statusPanel.Controls.Add(_status);
+        layout.Controls.Add(statusPanel, 0, 3);
         page.Controls.Add(layout);
         return page;
     }
