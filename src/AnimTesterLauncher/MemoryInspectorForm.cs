@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Drawing;
@@ -53,6 +54,62 @@ internal sealed class MemoryInspectorForm : Form
     }
 
     private sealed record ScanCandidate(ulong Address, byte[] PreviousValue);
+    private enum TelemetryStorageType { Float32, UInt32, UInt16, Int16, UInt8, Int8 }
+    private sealed record TelemetryFieldDefinition(int PayloadIndex, TelemetryStorageType StorageType);
+    private sealed record TelemetryPattern(TelemetryStorageType StorageType, byte[] Bytes, string FloatRounded);
+    private sealed record TelemetryAddressScanResult(List<ulong> Addresses, ulong BytesRead,
+        bool ResultLimitReached, bool ReadLimitReached);
+    private sealed record SavedTelemetryAddress(
+        string Key, string Caption, string Address, string Value, string StorageType,
+        int ProcessId, string ProcessName, DateTime SavedAtUtc, string ModuleName, string ModuleOffset);
+
+    private static readonly Dictionary<string, TelemetryFieldDefinition> TelemetryFieldDefinitions = new(StringComparer.Ordinal)
+    {
+        ["playerIndex"] = new(2, TelemetryStorageType.UInt16),
+        ["positionX"] = new(3, TelemetryStorageType.Float32),
+        ["positionY"] = new(4, TelemetryStorageType.Float32),
+        ["positionZ"] = new(5, TelemetryStorageType.Float32),
+        ["velocityX"] = new(6, TelemetryStorageType.Float32),
+        ["velocityY"] = new(7, TelemetryStorageType.Float32),
+        ["velocityZ"] = new(8, TelemetryStorageType.Float32),
+        ["forwardVelocity"] = new(9, TelemetryStorageType.Float32),
+        ["slideVelocityX"] = new(10, TelemetryStorageType.Float32),
+        ["slideVelocityZ"] = new(11, TelemetryStorageType.Float32),
+        ["action"] = new(12, TelemetryStorageType.UInt32),
+        ["previousAction"] = new(13, TelemetryStorageType.UInt32),
+        ["actionState"] = new(14, TelemetryStorageType.UInt16),
+        ["actionTimer"] = new(15, TelemetryStorageType.UInt16),
+        ["actionArgument"] = new(16, TelemetryStorageType.UInt32),
+        ["faceAngleX"] = new(17, TelemetryStorageType.Int16),
+        ["faceAngleY"] = new(18, TelemetryStorageType.Int16),
+        ["faceAngleZ"] = new(19, TelemetryStorageType.Int16),
+        ["intendedMagnitude"] = new(20, TelemetryStorageType.Float32),
+        ["intendedYaw"] = new(21, TelemetryStorageType.Int16),
+        ["floorHeight"] = new(22, TelemetryStorageType.Float32),
+        ["ceilingHeight"] = new(23, TelemetryStorageType.Float32),
+        ["waterLevel"] = new(24, TelemetryStorageType.Int16),
+        ["floorAngle"] = new(25, TelemetryStorageType.Int16),
+        ["health"] = new(26, TelemetryStorageType.Int16),
+        ["coins"] = new(27, TelemetryStorageType.Int16),
+        ["stars"] = new(28, TelemetryStorageType.Int16),
+        ["lives"] = new(29, TelemetryStorageType.Int8),
+        ["cap"] = new(30, TelemetryStorageType.UInt32),
+        ["capTimer"] = new(31, TelemetryStorageType.UInt16),
+        ["invincibilityTimer"] = new(32, TelemetryStorageType.Int16),
+        ["flags"] = new(33, TelemetryStorageType.UInt32),
+        ["input"] = new(34, TelemetryStorageType.UInt16),
+        ["squishTimer"] = new(35, TelemetryStorageType.UInt8),
+        ["knockbackTimer"] = new(36, TelemetryStorageType.Int8),
+        ["wallKickTimer"] = new(37, TelemetryStorageType.UInt8),
+        ["doubleJumpTimer"] = new(38, TelemetryStorageType.UInt8),
+        ["currentRoom"] = new(39, TelemetryStorageType.Int16),
+        ["freeze"] = new(40, TelemetryStorageType.UInt8),
+        ["peakHeight"] = new(41, TelemetryStorageType.Float32),
+        ["quicksandDepth"] = new(42, TelemetryStorageType.Float32),
+        ["terrainSoundAddend"] = new(43, TelemetryStorageType.UInt32),
+        ["collidedObjectTypes"] = new(44, TelemetryStorageType.UInt32)
+    };
+
     private sealed record ScanBatch(
         List<ScanCandidate> Candidates,
         List<ScanResult> Results,
@@ -111,6 +168,14 @@ internal sealed class MemoryInspectorForm : Form
     private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 250 };
     private readonly Label _telemetryStatus = new();
     private readonly Dictionary<string, Label> _telemetryValueLabels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _telemetryLocateButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _telemetryRawValues = new(StringComparer.Ordinal);
+    private readonly ToolTip _telemetryToolTip = new();
+    private long _telemetryFrame = -1;
+    private DateTime _telemetryLastWriteUtc = DateTime.MinValue;
+    private bool _telemetryLocateInProgress;
+    private string _telemetryLocateStatus = "";
+    private string TelemetryAddressFilePath => Path.Combine(_userDataFolder, "sav", "coopdx-variable-addresses.json");
 
     public MemoryInspectorForm(string userDataFolder)
     {
@@ -128,6 +193,7 @@ internal sealed class MemoryInspectorForm : Form
         {
             if (_tabs.SelectedIndex == 3)
                 RefreshCoopDxTelemetry();
+            UpdateTelemetryLocateButtons();
         };
         _telemetryTimer.Start();
         _tabs.SelectedIndexChanged += (_, _) =>
@@ -592,17 +658,18 @@ internal sealed class MemoryInspectorForm : Form
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 2,
+            ColumnCount = 3,
             RowCount = fields.Length,
             BackColor = group.BackColor,
             Padding = new Padding(2)
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
 
         for (int i = 0; i < fields.Length; i++)
         {
-            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+            table.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             var caption = new Label
             {
                 Text = fields[i].Caption + ":",
@@ -623,6 +690,28 @@ internal sealed class MemoryInspectorForm : Form
             _telemetryValueLabels[fields[i].Key] = value;
             table.Controls.Add(caption, 0, i);
             table.Controls.Add(value, 1, i);
+
+            var locate = StyledButton(
+                TelemetryFieldDefinitions.ContainsKey(fields[i].Key) ? "Localizar" : "—", 82);
+            locate.Height = 20;
+            locate.Font = new Font("Segoe UI", 7.5F);
+            locate.Margin = new Padding(2, 1, 2, 1);
+            locate.Enabled = false;
+            if (TelemetryFieldDefinitions.ContainsKey(fields[i].Key))
+            {
+                string key = fields[i].Key;
+                string fieldCaption = fields[i].Caption;
+                _telemetryLocateButtons[key] = locate;
+                _telemetryToolTip.SetToolTip(locate,
+                    "Procura o endereço deste campo na memória e valida com a amostra seguinte.");
+                locate.Click += async (_, _) => await LocateTelemetryVariableAsync(key, fieldCaption);
+            }
+            else
+            {
+                _telemetryToolTip.SetToolTip(locate,
+                    "Este é o contador do mod, não um campo de MarioState.");
+            }
+            table.Controls.Add(locate, 2, i);
         }
 
         group.Controls.Add(table);
@@ -634,6 +723,10 @@ internal sealed class MemoryInspectorForm : Form
         string storagePath = Path.Combine(_userDataFolder, "sav", "coopdx-memory-bridge.sav");
         if (!File.Exists(storagePath))
         {
+            _telemetryRawValues.Clear();
+            _telemetryFrame = -1;
+            _telemetryLastWriteUtc = DateTime.MinValue;
+            UpdateTelemetryLocateButtons();
             _telemetryStatus.Text =
                 "Sem telemetria. Use Atualizar mods + iniciar jogo e habilite CoopDX Memory Bridge em Mods & Gamemodes.";
             return;
@@ -678,8 +771,21 @@ internal sealed class MemoryInspectorForm : Form
         string[] values = payload.Split('|');
         if (values.Length != 45 || !string.Equals(values[0], "CDX1", StringComparison.Ordinal))
         {
+            _telemetryRawValues.Clear();
+            _telemetryFrame = -1;
+            UpdateTelemetryLocateButtons();
             _telemetryStatus.Text = "Formato de telemetria incompatível. Atualize o mod pelo Launcher e reinicie o jogo.";
             return;
+        }
+
+        _telemetryLastWriteUtc = lastWriteUtc;
+        if (long.TryParse(values[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long sampleFrame)
+            && sampleFrame > _telemetryFrame)
+        {
+            _telemetryFrame = sampleFrame;
+            _telemetryRawValues.Clear();
+            foreach (var definition in TelemetryFieldDefinitions)
+                _telemetryRawValues[definition.Key] = values[definition.Value.PayloadIndex];
         }
 
         if (!uint.TryParse(values[12], NumberStyles.Integer, CultureInfo.InvariantCulture, out uint action))
@@ -738,14 +844,406 @@ internal sealed class MemoryInspectorForm : Form
         string freshness = age <= TimeSpan.FromSeconds(3)
             ? "AO VIVO"
             : "DADOS ANTIGOS — confira se o jogo está aberto e se o mod está habilitado";
+        string locateStatus = string.IsNullOrWhiteSpace(_telemetryLocateStatus)
+            ? ""
+            : " • " + _telemetryLocateStatus;
         _telemetryStatus.Text =
-            $"{freshness} • arquivo atualizado em {lastWriteUtc.ToLocalTime():HH:mm:ss} • jogador local (índice 0)";
+            $"{freshness} • arquivo atualizado em {lastWriteUtc.ToLocalTime():HH:mm:ss} • jogador local (índice 0){locateStatus}";
+        UpdateTelemetryLocateButtons();
     }
 
     private void SetTelemetryValue(string key, string value)
     {
         if (_telemetryValueLabels.TryGetValue(key, out Label? label))
             label.Text = value;
+    }
+
+    private void UpdateTelemetryLocateButtons()
+    {
+        bool fresh = _telemetryFrame >= 0
+            && DateTime.UtcNow - _telemetryLastWriteUtc <= TimeSpan.FromSeconds(3);
+        bool available = !_telemetryLocateInProgress
+            && _processHandle != IntPtr.Zero
+            && _selectedPid > 0
+            && fresh;
+
+        foreach (var entry in _telemetryLocateButtons)
+            entry.Value.Enabled = available && _telemetryRawValues.ContainsKey(entry.Key);
+    }
+
+    private async Task LocateTelemetryVariableAsync(string key, string caption)
+    {
+        if (!TelemetryFieldDefinitions.TryGetValue(key, out TelemetryFieldDefinition? definition))
+            return;
+
+        if (_processHandle == IntPtr.Zero || _selectedPid <= 0)
+        {
+            _telemetryLocateStatus = "Conecte ao processo SM64CoopDX primeiro.";
+            UpdateTelemetryLocateButtons();
+            return;
+        }
+
+        if (_telemetryFrame < 0 || DateTime.UtcNow - _telemetryLastWriteUtc > TimeSpan.FromSeconds(3)
+            || !_telemetryRawValues.TryGetValue(key, out string? initialValue))
+        {
+            _telemetryLocateStatus = "Aguardando uma amostra recente do CoopDX; os botões só funcionam com dados AO VIVO.";
+            UpdateTelemetryLocateButtons();
+            return;
+        }
+
+        if (!TryBuildTelemetryPattern(definition.StorageType, initialValue,
+            out TelemetryPattern? initialPattern, out string patternError))
+        {
+            _telemetryLocateStatus = $"Não foi possível interpretar {caption}: {patternError}";
+            UpdateTelemetryLocateButtons();
+            return;
+        }
+
+        if (_knownRegions.Count == 0)
+            ScanRegions();
+        if (_knownRegions.Count == 0)
+        {
+            _telemetryLocateStatus = "Não encontrei regiões legíveis no processo.";
+            UpdateTelemetryLocateButtons();
+            return;
+        }
+
+        int processId = _selectedPid;
+        long initialFrame = _telemetryFrame;
+        IntPtr handle = _processHandle;
+        List<MemoryRegion> regions = new(_knownRegions);
+        _telemetryLocateInProgress = true;
+        _telemetryLocateStatus = $"Procurando {caption} na memória...";
+        _processes.Enabled = false;
+        UpdateTelemetryLocateButtons();
+
+        try
+        {
+            TelemetryAddressScanResult scan = await Task.Run(
+                () => FindTelemetryAddresses(handle, regions, initialPattern));
+
+            if (IsDisposed || processId != _selectedPid)
+                return;
+
+            if (scan.Addresses.Count == 0)
+            {
+                _telemetryLocateStatus = scan.ReadLimitReached
+                    ? "A busca atingiu o limite de leitura de 512 MB sem confirmar um endereço."
+                    : $"Nenhum endereço correspondeu ao valor atual de {caption}.";
+                if (scan.ResultLimitReached)
+                    _telemetryLocateStatus += " O limite de candidatos também foi atingido.";
+                return;
+            }
+
+            if (scan.ResultLimitReached || scan.ReadLimitReached)
+            {
+                _telemetryLocateStatus =
+                    $"A busca de {caption} foi inconclusiva: o limite de segurança da varredura foi atingido ({scan.Addresses.Count:N0} candidatos).";
+                return;
+            }
+
+            _telemetryLocateStatus =
+                $"{scan.Addresses.Count:N0} candidato(s) para {caption}; validando na próxima amostra...";
+            bool receivedNextSample = false;
+            for (int attempt = 0; attempt < 60; attempt++)
+            {
+                await Task.Delay(100);
+                if (IsDisposed || processId != _selectedPid)
+                    return;
+
+                if (_telemetryFrame > initialFrame
+                    && DateTime.UtcNow - _telemetryLastWriteUtc <= TimeSpan.FromSeconds(3))
+                {
+                    receivedNextSample = true;
+                    break;
+                }
+            }
+
+            if (!receivedNextSample || !_telemetryRawValues.TryGetValue(key, out string? nextValue)
+                || !TryBuildTelemetryPattern(definition.StorageType, nextValue,
+                    out TelemetryPattern? nextPattern, out patternError))
+            {
+                _telemetryLocateStatus =
+                    $"Não chegou uma nova amostra válida para confirmar {caption}. Mantenha o jogo rodando e tente novamente.";
+                return;
+            }
+
+            List<ulong> confirmed = await Task.Run(
+                () => ConfirmTelemetryAddresses(handle, scan.Addresses, nextPattern));
+
+            if (IsDisposed || processId != _selectedPid)
+                return;
+
+            if (confirmed.Count != 1)
+            {
+                _telemetryLocateStatus = confirmed.Count == 0
+                    ? $"O valor de {caption} mudou, mas nenhum candidato acompanhou a próxima amostra. Tente novamente."
+                    : $"{confirmed.Count:N0} endereços ainda correspondem a {caption}; não salvei porque a localização não é única.";
+                return;
+            }
+
+            ulong address = confirmed[0];
+            string savePath = SaveTelemetryAddress(
+                key, caption, address, nextValue, definition.StorageType, processId);
+
+            (string moduleName, string moduleOffset) = FindContainingModule(processId, address);
+            if (_telemetryLocateButtons.TryGetValue(key, out Button? button))
+            {
+                button.Text = "Salvo";
+                _telemetryToolTip.SetToolTip(button,
+                    $"Endereço: 0x{address:X16}\nPID: {processId}\nMódulo: {moduleName}\nOffset: {moduleOffset}");
+            }
+
+            _telemetryLocateStatus = $"{caption}: endereço confirmado e salvo em {Path.GetFileName(savePath)}.";
+            string moduleDetails = string.IsNullOrWhiteSpace(moduleName)
+                ? "O endereço não está dentro de um módulo carregado."
+                : $"Módulo: {moduleName}\nOffset relativo: {moduleOffset}";
+            MessageBox.Show(
+                this,
+                $"Endereço confirmado para {caption}.\n\nValor validado: {nextValue}\nEndereço: 0x{address:X16}\nPID: {processId}\n{moduleDetails}\n\nArquivo salvo em:\n{savePath}\n\nO endereço absoluto vale para esta execução; após reiniciar o jogo, localize a variável novamente.",
+                "Variável localizada",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            _telemetryLocateStatus = $"Falha ao localizar {caption}: {ex.Message}";
+        }
+        finally
+        {
+            _telemetryLocateInProgress = false;
+            if (!IsDisposed)
+            {
+                _processes.Enabled = true;
+                UpdateTelemetryLocateButtons();
+                if (_tabs.SelectedIndex == 3)
+                    RefreshCoopDxTelemetry();
+            }
+        }
+    }
+
+    private static int GetTelemetryWidth(TelemetryStorageType storageType) => storageType switch
+    {
+        TelemetryStorageType.UInt8 or TelemetryStorageType.Int8 => 1,
+        TelemetryStorageType.UInt16 or TelemetryStorageType.Int16 => 2,
+        TelemetryStorageType.Float32 or TelemetryStorageType.UInt32 => 4,
+        _ => 4
+    };
+
+    private static string GetTelemetryStorageName(TelemetryStorageType storageType) => storageType switch
+    {
+        TelemetryStorageType.Float32 => "float32",
+        TelemetryStorageType.UInt32 => "uint32",
+        TelemetryStorageType.UInt16 => "uint16",
+        TelemetryStorageType.Int16 => "int16",
+        TelemetryStorageType.UInt8 => "uint8",
+        TelemetryStorageType.Int8 => "int8",
+        _ => "unknown"
+    };
+
+    private static bool TryBuildTelemetryPattern(
+        TelemetryStorageType storageType, string rawValue,
+        out TelemetryPattern pattern, out string error)
+    {
+        pattern = new TelemetryPattern(storageType, Array.Empty<byte>(), "");
+        error = "valor inválido para o tipo nativo deste campo.";
+        try
+        {
+            switch (storageType)
+            {
+                case TelemetryStorageType.Float32:
+                    if (float.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out float f)
+                        && float.IsFinite(f))
+                    {
+                        pattern = new TelemetryPattern(storageType, BitConverter.GetBytes(f),
+                            f.ToString("F6", CultureInfo.InvariantCulture));
+                        return true;
+                    }
+                    break;
+                case TelemetryStorageType.UInt32:
+                    if (uint.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint u32))
+                    { pattern = new TelemetryPattern(storageType, BitConverter.GetBytes(u32), ""); return true; }
+                    break;
+                case TelemetryStorageType.UInt16:
+                    if (ushort.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out ushort u16))
+                    { pattern = new TelemetryPattern(storageType, BitConverter.GetBytes(u16), ""); return true; }
+                    break;
+                case TelemetryStorageType.Int16:
+                    if (short.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out short s16))
+                    { pattern = new TelemetryPattern(storageType, BitConverter.GetBytes(s16), ""); return true; }
+                    break;
+                case TelemetryStorageType.UInt8:
+                    if (byte.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out byte u8))
+                    { pattern = new TelemetryPattern(storageType, new[] { u8 }, ""); return true; }
+                    break;
+                case TelemetryStorageType.Int8:
+                    if (sbyte.TryParse(rawValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out sbyte s8))
+                    { pattern = new TelemetryPattern(storageType, new[] { unchecked((byte)s8) }, ""); return true; }
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException || ex is OverflowException) { }
+        return false;
+    }
+
+    private static bool MatchesTelemetryPattern(byte[] data, int offset, TelemetryPattern pattern)
+    {
+        if (pattern.StorageType == TelemetryStorageType.Float32)
+        {
+            float current = BitConverter.ToSingle(data, offset);
+            return float.IsFinite(current)
+                && string.Equals(current.ToString("F6", CultureInfo.InvariantCulture),
+                    pattern.FloatRounded, StringComparison.Ordinal);
+        }
+        return Matches(data, offset, pattern.Bytes);
+    }
+
+    private static TelemetryAddressScanResult FindTelemetryAddresses(
+        IntPtr handle, List<MemoryRegion> regions, TelemetryPattern pattern)
+    {
+        var addresses = new List<ulong>();
+        int width = GetTelemetryWidth(pattern.StorageType);
+        ulong totalRead = 0;
+        bool resultLimitReached = false;
+        bool readLimitReached = false;
+
+        foreach (MemoryRegion region in regions)
+        {
+            ulong offset = 0;
+            byte[] carry = Array.Empty<byte>();
+            while (offset < region.Size && totalRead < 512UL * 1024 * 1024)
+            {
+                int count = (int)Math.Min((ulong)ChunkSize,
+                    Math.Min(region.Size - offset, 512UL * 1024 * 1024 - totalRead));
+                if (count <= 0)
+                    break;
+
+                var buffer = new byte[count];
+                bool ok = ReadProcessMemory(handle,
+                    new IntPtr(unchecked((long)(region.Base + offset))),
+                    buffer, (UIntPtr)count, out UIntPtr bytesRead);
+                int actual = (int)Math.Min((ulong)count, bytesRead.ToUInt64());
+
+                if (actual > 0)
+                {
+                    var combined = new byte[carry.Length + actual];
+                    if (carry.Length > 0)
+                        Buffer.BlockCopy(carry, 0, combined, 0, carry.Length);
+                    Buffer.BlockCopy(buffer, 0, combined, carry.Length, actual);
+                    ulong combinedAddress = region.Base + offset - (ulong)carry.Length;
+
+                    for (int i = 0; i <= combined.Length - width; i++)
+                    {
+                        ulong foundAddress = combinedAddress + (ulong)i;
+                        if (width > 1 && foundAddress % (ulong)width != 0)
+                            continue;
+                        if (!MatchesTelemetryPattern(combined, i, pattern))
+                            continue;
+
+                        addresses.Add(foundAddress);
+                        if (addresses.Count >= 4096)
+                        {
+                            resultLimitReached = true;
+                            break;
+                        }
+                    }
+
+                    totalRead += (ulong)actual;
+                    int carryLength = ok && actual == count ? Math.Min(width - 1, combined.Length) : 0;
+                    carry = new byte[carryLength];
+                    if (carryLength > 0)
+                        Buffer.BlockCopy(combined, combined.Length - carryLength, carry, 0, carryLength);
+                }
+                else
+                {
+                    carry = Array.Empty<byte>();
+                }
+
+                offset += (ulong)count;
+                if (resultLimitReached)
+                    break;
+            }
+
+            if (resultLimitReached)
+                break;
+            if (totalRead >= 512UL * 1024 * 1024)
+            {
+                readLimitReached = true;
+                break;
+            }
+        }
+
+        return new TelemetryAddressScanResult(addresses, totalRead, resultLimitReached, readLimitReached);
+    }
+
+    private static List<ulong> ConfirmTelemetryAddresses(
+        IntPtr handle, List<ulong> candidates, TelemetryPattern nextPattern)
+    {
+        var confirmed = new List<ulong>();
+        int width = GetTelemetryWidth(nextPattern.StorageType);
+        foreach (ulong address in candidates)
+        {
+            var current = new byte[width];
+            bool ok = ReadProcessMemory(handle,
+                new IntPtr(unchecked((long)address)),
+                current, (UIntPtr)width, out UIntPtr bytesRead);
+            if (ok && bytesRead.ToUInt64() == (ulong)width
+                && MatchesTelemetryPattern(current, 0, nextPattern))
+                confirmed.Add(address);
+        }
+        return confirmed;
+    }
+
+    private string SaveTelemetryAddress(
+        string key, string caption, ulong address, string value,
+        TelemetryStorageType storageType, int processId)
+    {
+        string path = TelemetryAddressFilePath;
+        string? directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory))
+            throw new InvalidOperationException("Não foi possível determinar a pasta para salvar os endereços.");
+        Directory.CreateDirectory(directory);
+
+        var saved = new List<SavedTelemetryAddress>();
+        if (File.Exists(path))
+        {
+            try
+            {
+                saved = JsonSerializer.Deserialize<List<SavedTelemetryAddress>>(File.ReadAllText(path))
+                    ?? new List<SavedTelemetryAddress>();
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException(
+                    "O arquivo de endereços existente está inválido; ele foi preservado e não foi sobrescrito.", ex);
+            }
+        }
+
+        (string moduleName, string moduleOffset) = FindContainingModule(processId, address);
+        saved.RemoveAll(item => string.Equals(item.Key, key, StringComparison.Ordinal));
+        saved.Add(new SavedTelemetryAddress(
+            key, caption, $"0x{address:X16}", value, GetTelemetryStorageName(storageType),
+            processId, "sm64coopdx.exe", DateTime.UtcNow, moduleName, moduleOffset));
+        File.WriteAllText(path, JsonSerializer.Serialize(saved,
+            new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        return path;
+    }
+
+    private static (string ModuleName, string ModuleOffset) FindContainingModule(int processId, ulong address)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            foreach (ProcessModule module in process.Modules)
+            {
+                ulong moduleBase = unchecked((ulong)module.BaseAddress.ToInt64());
+                ulong moduleEnd = moduleBase + (ulong)Math.Max(0, module.ModuleMemorySize);
+                if (address >= moduleBase && address < moduleEnd)
+                    return (module.ModuleName ?? "", $"0x{address - moduleBase:X}");
+            }
+        }
+        catch { }
+        return ("", "");
     }
 
     private static string TelemetryNumber(string[] values, int index)
@@ -843,6 +1341,16 @@ internal sealed class MemoryInspectorForm : Form
         if (_processes.SelectedItem is not ProcessItem item) return;
         CloseProcessHandle();
         _selectedPid = item.Id;
+        _telemetryFrame = -1;
+        _telemetryLastWriteUtc = DateTime.MinValue;
+        _telemetryRawValues.Clear();
+        _telemetryLocateStatus = "";
+        foreach (Button locateButton in _telemetryLocateButtons.Values)
+        {
+            locateButton.Text = "Localizar";
+            _telemetryToolTip.SetToolTip(locateButton,
+                "Procura o endereço deste campo na memória e valida com a amostra seguinte.");
+        }
         _processHandle = OpenProcess(GetRequestedProcessAccess(), false, item.Id);
         _allowMemoryEdits.Enabled = _processHandle != IntPtr.Zero;
         _regions.Items.Clear();
