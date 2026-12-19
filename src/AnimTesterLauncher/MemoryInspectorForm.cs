@@ -817,7 +817,7 @@ internal sealed class MemoryInspectorForm : Form
                 _telemetrySaveButtons[key] = saveValue;
                 _telemetryToolTip.SetToolTip(saveValue,
                     "Salva esta variável na lista do Launcher. Depois, clique em Editar para alterar o valor no jogo.");
-                saveValue.Click += (_, _) => SaveOrEditTelemetryValue(key, fields[i].Caption);
+                saveValue.Click += (_, _) => SaveOrEditTelemetryValue(key, fieldCaption);
             }
             else
             {
