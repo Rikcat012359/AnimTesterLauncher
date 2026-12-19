@@ -5,7 +5,7 @@ namespace AnimTesterLauncher.Services;
 
 internal static class GameLauncher
 {
-    public static Process StartOriginalGame(string executablePath)
+    public static Process StartOriginalGame(string executablePath, params string[] enabledMods)
     {
         if (!File.Exists(executablePath))
         {
@@ -19,8 +19,29 @@ internal static class GameLauncher
         {
             FileName = Path.GetFullPath(executablePath),
             WorkingDirectory = gameFolder,
-            UseShellExecute = true
+            UseShellExecute = false
         };
+
+        // Use SM64CoopDX's native mod activation argument. The values are the
+        // real relative folder names discovered by the game's normal mod loader.
+        foreach (string modName in enabledMods)
+        {
+            if (string.IsNullOrWhiteSpace(modName))
+            {
+                continue;
+            }
+
+            foreach (char character in modName)
+            {
+                if (!char.IsAsciiLetterOrDigit(character) && character != '-' && character != '_')
+                {
+                    throw new ArgumentException("Nome de mod inválido para --enable-mod.", nameof(enabledMods));
+                }
+            }
+
+            startInfo.ArgumentList.Add("--enable-mod");
+            startInfo.ArgumentList.Add(modName);
+        }
 
         return Process.Start(startInfo)
             ?? throw new InvalidOperationException("O Windows não conseguiu iniciar o SM64CoopDX.");
