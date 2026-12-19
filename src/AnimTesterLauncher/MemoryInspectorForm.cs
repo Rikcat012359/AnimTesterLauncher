@@ -354,7 +354,7 @@ internal sealed class MemoryInspectorForm : Form
         _scanStatus.Dock = DockStyle.Fill;
         _scanStatus.TextAlign = ContentAlignment.MiddleLeft;
         _scanStatus.ForeColor = Color.FromArgb(151, 177, 158);
-        _scanStatus.Text = "Use Valor desconhecido para começar sem saber o número; depois compare alterações entre varreduras.";
+        _scanStatus.Text = "Use Valor desconhecido para começar; selecione um resultado e use Editar selecionado para alterar o valor.";
         layout.Controls.Add(_scanStatus, 0, 3);
         page.Controls.Add(layout);
         UpdateScanInputState();
@@ -412,7 +412,7 @@ internal sealed class MemoryInspectorForm : Form
         _status.Dock = DockStyle.Fill;
         _status.TextAlign = ContentAlignment.MiddleLeft;
         _status.ForeColor = Color.FromArgb(151, 177, 158);
-        _status.Text = "Escolha um endereço ou dê duplo clique em um resultado da varredura.";
+        _status.Text = "Duplo clique em um byte hexadecimal para editá-lo. Primeiro, habilite Permitir edição.";
         layout.Controls.Add(_status, 0, 2);
         page.Controls.Add(layout);
         return page;
@@ -814,6 +814,8 @@ internal sealed class MemoryInspectorForm : Form
         {
             CloseProcessHandle();
             _selectedPid = 0;
+            SetEditToggle(false);
+            _allowMemoryEdits.Enabled = false;
             _status.Text = "Nenhum processo sm64coopdx.exe encontrado.";
             _scanStatus.Text = "Abra o SM64CoopDX e clique em Atualizar.";
             _memoryText.Clear();
