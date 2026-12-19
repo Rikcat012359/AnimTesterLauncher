@@ -280,9 +280,6 @@ internal sealed class MemoryInspectorForm : Form
         StyleControl(_processes);
         _processes.SelectedIndexChanged += (_, _) => SelectProcess();
         processBar.Controls.Add(_processes);
-        var refresh = StyledButton("Atualizar", 95);
-        refresh.Click += (_, _) => RefreshProcesses();
-        processBar.Controls.Add(refresh);
         _allowMemoryEdits.Enabled = false;
         _allowMemoryEdits.CheckedChanged += (_, _) => ToggleMemoryEditMode();
         _allowMemoryEdits.CheckedChanged += (_, _) =>
@@ -664,7 +661,7 @@ internal sealed class MemoryInspectorForm : Form
         });
         header.Controls.Add(new Label
         {
-            Text = "M = Mapeada • F = mudou nos últimos 10 s • B = cor de fundo da linha",
+            Text = "Endereço = variável localizada • Atividade = mudança observada nos últimos 10 s • Cor resume o estado",
             AutoSize = true,
             Location = new Point(4, 27),
             ForeColor = Color.FromArgb(151, 177, 158)
@@ -800,17 +797,16 @@ internal sealed class MemoryInspectorForm : Form
         var table = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 6,
+            ColumnCount = 5,
             RowCount = fields.Length,
             BackColor = group.BackColor,
             Padding = new Padding(2)
         };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
         table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 78));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
 
         for (int i = 0; i < fields.Length; i++)
         {
@@ -818,9 +814,10 @@ internal sealed class MemoryInspectorForm : Form
             string key = fields[i].Key;
             string fieldCaption = fields[i].Caption;
             bool hasMemoryField = TelemetryFieldDefinitions.ContainsKey(key);
+
             var caption = new Label
             {
-                Text = fields[i].Caption + ":",
+                Text = fieldCaption + ":",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.FromArgb(190, 216, 198),
@@ -840,7 +837,7 @@ internal sealed class MemoryInspectorForm : Form
             };
             var mapped = new Label
             {
-                Text = hasMemoryField ? "Não Mapeada - M" : "—",
+                Text = hasMemoryField ? "Não mapeada" : "—",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = hasMemoryField ? Color.FromArgb(255, 120, 120) : Color.Gray,
@@ -850,7 +847,7 @@ internal sealed class MemoryInspectorForm : Form
             };
             var functioning = new Label
             {
-                Text = hasMemoryField ? "Não funcionando - F" : "—",
+                Text = hasMemoryField ? "Sem mudança recente" : "—",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = hasMemoryField ? Color.FromArgb(255, 120, 120) : Color.Gray,
@@ -864,50 +861,47 @@ internal sealed class MemoryInspectorForm : Form
             table.Controls.Add(value, 1, i);
             table.Controls.Add(mapped, 2, i);
             table.Controls.Add(functioning, 3, i);
+
             if (hasMemoryField)
             {
                 _telemetryMappedLabels[key] = mapped;
                 _telemetryFunctioningLabels[key] = functioning;
                 _telemetryStatusRows[key] = new Control[] { caption, value, mapped, functioning };
-            }
 
-            var locate = StyledButton(hasMemoryField ? "Localizar" : "—", 78);
-            locate.Height = 20;
-            locate.Font = new Font("Segoe UI", 7.5F);
-            locate.Margin = new Padding(2, 1, 2, 1);
-            locate.Enabled = false;
-            if (hasMemoryField)
-            {
-                _telemetryLocateButtons[key] = locate;
-                _telemetryToolTip.SetToolTip(locate,
-                    "Procura o endereço deste campo na memória e valida com a amostra seguinte.");
-                locate.Click += async (_, _) => await LocateTelemetryVariableAsync(key, fieldCaption);
+                var actionsMenu = CreateActionsMenu("Ações da variável");
+                var locateAction = AddActionMenuItem(
+                    actionsMenu,
+                    "⌕  Localizar endereço",
+                    async (_, _) => await LocateTelemetryVariableAsync(key, fieldCaption));
+                actionsMenu.Items.Add(new ToolStripSeparator());
+                var saveAction = AddActionMenuItem(
+                    actionsMenu,
+                    "▣  Salvar variável",
+                    (_, _) => SaveOrEditTelemetryValue(key, fieldCaption));
+
+                _telemetryLocateActions[key] = locateAction;
+                _telemetrySaveActions[key] = saveAction;
+
+                var actionsButton = StyledActionsButton(actionsMenu, 92);
+                actionsButton.Height = 22;
+                actionsButton.Font = new Font("Segoe UI", 7.5F, FontStyle.Bold);
+                actionsButton.Margin = new Padding(2, 1, 2, 1);
+                actionsButton.Enabled = false;
+                _telemetryActionButtons[key] = actionsButton;
+                _telemetryToolTip.SetToolTip(actionsButton,
+                    "Abrir as ações disponíveis para esta variável: localizar, salvar ou editar.");
+                table.Controls.Add(actionsButton, 4, i);
             }
             else
             {
-                _telemetryToolTip.SetToolTip(locate,
-                    "Este é o contador do mod, não um campo de MarioState.");
+                var unavailable = StyledButton("—", 92);
+                unavailable.Height = 22;
+                unavailable.Enabled = false;
+                unavailable.Margin = new Padding(2, 1, 2, 1);
+                _telemetryToolTip.SetToolTip(unavailable,
+                    "Este dado é apenas informativo e não corresponde a um campo editável de MarioState.");
+                table.Controls.Add(unavailable, 4, i);
             }
-            table.Controls.Add(locate, 4, i);
-
-            var saveValue = StyledButton(hasMemoryField ? "Salvar" : "—", 76);
-            saveValue.Height = 20;
-            saveValue.Font = new Font("Segoe UI", 7.5F);
-            saveValue.Margin = new Padding(2, 1, 2, 1);
-            saveValue.Enabled = false;
-            if (hasMemoryField)
-            {
-                _telemetrySaveButtons[key] = saveValue;
-                _telemetryToolTip.SetToolTip(saveValue,
-                    "Salva esta variável na lista do Launcher. Depois, clique em Editar para alterar o valor no jogo.");
-                saveValue.Click += (_, _) => SaveOrEditTelemetryValue(key, fieldCaption);
-            }
-            else
-            {
-                _telemetryToolTip.SetToolTip(saveValue,
-                    "Este dado é apenas informativo e não pode ser salvo para edição.");
-            }
-            table.Controls.Add(saveValue, 5, i);
         }
 
         group.Controls.Add(table);
@@ -1115,22 +1109,28 @@ internal sealed class MemoryInspectorForm : Form
             && _selectedPid > 0
             && fresh;
 
-        foreach (var entry in _telemetryLocateButtons)
+        foreach (var entry in _telemetryLocateActions)
         {
-            bool mapped = _resolvedTelemetryAddresses.ContainsKey(entry.Key);
-            bool saved = _savedTelemetryValues.ContainsKey(entry.Key);
-            entry.Value.Text = mapped ? "Ver endereço" : "Localizar";
-            entry.Value.Enabled = available && (mapped || _telemetryRawValues.ContainsKey(entry.Key));
+            string key = entry.Key;
+            bool mapped = _resolvedTelemetryAddresses.ContainsKey(key);
+            bool saved = _savedTelemetryValues.ContainsKey(key);
+            entry.Value.Text = mapped ? "⌕  Ver endereço" : "⌕  Localizar endereço";
+            entry.Value.Enabled = available && (mapped || _telemetryRawValues.ContainsKey(key));
 
-            if (_telemetrySaveButtons.TryGetValue(entry.Key, out Button? saveButton))
+            if (_telemetrySaveActions.TryGetValue(key, out ToolStripMenuItem? saveAction))
             {
-                saveButton.Text = saved ? "Editar" : "Salvar";
-                bool savedAddressUsable = saved && mapped && CanReadSavedTelemetryField(entry.Key);
-                bool canSaveNew = available && mapped && _telemetryRawValues.ContainsKey(entry.Key);
-                saveButton.Enabled = !_telemetryLocateInProgress && (savedAddressUsable || (!saved && canSaveNew));
-                _telemetryToolTip.SetToolTip(saveButton, saved
-                    ? "Variável salva. Pode ser editada pelo endereço persistido mesmo sem o mod, desde que o endereço ainda seja válido neste processo."
-                    : "Salva esta variável usando a telemetria ativa do CoopDX Memory Bridge.");
+                saveAction.Text = saved ? "✎  Editar variável" : "▣  Salvar variável";
+                bool savedAddressUsable = saved && mapped && CanReadSavedTelemetryField(key);
+                bool canSaveNew = available && mapped && _telemetryRawValues.ContainsKey(key);
+                saveAction.Enabled = !_telemetryLocateInProgress
+                    && (savedAddressUsable || (!saved && canSaveNew));
+            }
+
+            if (_telemetryActionButtons.TryGetValue(key, out Button? actionsButton))
+            {
+                bool saveEnabled = _telemetrySaveActions.TryGetValue(key, out ToolStripMenuItem? action)
+                    && action.Enabled;
+                actionsButton.Enabled = entry.Value.Enabled || saveEnabled;
             }
         }
     }
@@ -1412,12 +1412,11 @@ internal sealed class MemoryInspectorForm : Form
                 key, caption, address, nextValue, definition.StorageType, processId);
 
             (string moduleName, string moduleOffset) = FindContainingModule(processId, address);
-            if (_telemetryLocateButtons.TryGetValue(key, out Button? button))
-            {
-                button.Text = "Salvo";
-                _telemetryToolTip.SetToolTip(button,
+            if (_telemetryLocateActions.TryGetValue(key, out ToolStripMenuItem? locateAction))
+                locateAction.Text = "⌕  Ver endereço";
+            if (_telemetryActionButtons.TryGetValue(key, out Button? actionButton))
+                _telemetryToolTip.SetToolTip(actionButton,
                     $"Endereço: 0x{address:X16}\nPID: {processId}\nMódulo: {moduleName}\nOffset: {moduleOffset}");
-            }
 
             _telemetryLocateStatus = $"{caption}: endereço confirmado e salvo em {Path.GetFileName(savePath)}.";
             string moduleDetails = string.IsNullOrWhiteSpace(moduleName)
@@ -2054,12 +2053,12 @@ internal sealed class MemoryInspectorForm : Form
             || !_telemetryStatusRows.TryGetValue(key, out Control[]? row))
             return;
 
-        mappedLabel.Text = mapped ? "Mapeada" : "Não Mapeada - M";
+        mappedLabel.Text = mapped ? "Mapeada" : "Não mapeada";
         mappedLabel.ForeColor = mapped
             ? Color.FromArgb(125, 245, 155)
             : Color.FromArgb(255, 120, 120);
 
-        functioningLabel.Text = functioning ? "Funcionando" : "Não funcionando - F";
+        functioningLabel.Text = functioning ? "Mudou recentemente" : "Sem mudança recente";
         functioningLabel.ForeColor = functioning
             ? Color.FromArgb(125, 245, 155)
             : mapped ? Color.FromArgb(255, 211, 92) : Color.FromArgb(255, 120, 120);
@@ -2070,15 +2069,11 @@ internal sealed class MemoryInspectorForm : Form
 
         foreach (Control control in row)
             control.BackColor = background;
-        if (_telemetryLocateButtons.TryGetValue(key, out Button? locateButton))
+
+        if (_telemetryActionButtons.TryGetValue(key, out Button? actionsButton))
         {
-            locateButton.BackColor = background;
-            locateButton.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.12f);
-        }
-        if (_telemetrySaveButtons.TryGetValue(key, out Button? saveButton))
-        {
-            saveButton.BackColor = background;
-            saveButton.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.12f);
+            actionsButton.BackColor = background;
+            actionsButton.FlatAppearance.MouseOverBackColor = ControlPaint.Light(background, 0.12f);
         }
     }
 
@@ -2120,8 +2115,8 @@ internal sealed class MemoryInspectorForm : Form
             SetTelemetryValue(definition.Key, value);
             if (_telemetryValueLabels.TryGetValue(definition.Key, out Label? label))
                 _telemetryToolTip.SetToolTip(label, $"Endereço: 0x{address:X16}");
-            if (_telemetryLocateButtons.TryGetValue(definition.Key, out Button? locateButton))
-                _telemetryToolTip.SetToolTip(locateButton, $"Endereço atual: 0x{address:X16}");
+            if (_telemetryActionButtons.TryGetValue(definition.Key, out Button? actionsButton))
+                _telemetryToolTip.SetToolTip(actionsButton, $"Endereço atual: 0x{address:X16}");
         }
 
         SetTelemetryValue("frame", "Memória direta");
@@ -2275,6 +2270,7 @@ internal sealed class MemoryInspectorForm : Form
             _selectedPid = 0;
             SetEditToggle(false);
             _allowMemoryEdits.Enabled = false;
+            UpdateMemoryModeUi();
             RefreshDirectTelemetryAvailability();
             _status.Text = "Nenhum processo sm64coopdx.exe encontrado.";
             _scanStatus.Text = "Abra o SM64CoopDX e clique em Atualizar.";
@@ -2306,14 +2302,11 @@ internal sealed class MemoryInspectorForm : Form
         foreach (string key in TelemetryFieldDefinitions.Keys)
             ApplyTelemetryHealth(key, false, false);
         _telemetryLocateStatus = "";
-        foreach (Button locateButton in _telemetryLocateButtons.Values)
-        {
-            locateButton.Text = "Localizar";
-            _telemetryToolTip.SetToolTip(locateButton,
-                "Procura o endereço deste campo na memória e valida com a amostra seguinte.");
-        }
+        foreach (ToolStripMenuItem locateAction in _telemetryLocateActions.Values)
+            locateAction.Text = "⌕  Localizar endereço";
         _processHandle = OpenProcess(GetRequestedProcessAccess(), false, item.Id);
         _allowMemoryEdits.Enabled = _processHandle != IntPtr.Zero;
+        UpdateMemoryModeUi();
         RefreshDirectTelemetryAvailability();
         _regions.Items.Clear();
         _knownRegions.Clear();
