@@ -2038,7 +2038,17 @@ internal sealed class MemoryInspectorForm : Form
         }
 
         if (TryGetSearchBytes(writtenValue, typeIndex, out byte[] writtenBytes, out _, out _))
+        {
             SetTelemetryValue(key, FormatDirectTelemetryValue(key, definition.StorageType, writtenBytes));
+            if (_frozenTelemetryValues.TryGetValue(key, out FrozenTelemetryValue? activeFreeze))
+            {
+                _frozenTelemetryValues[key] = activeFreeze with
+                {
+                    Bytes = (byte[])writtenBytes.Clone(),
+                    DisplayValue = writtenValue
+                };
+            }
+        }
         _telemetryLocateStatus = $"{caption}: valor gravado em 0x{address:X16}.";
         RefreshTelemetryMemoryHealth();
     }
