@@ -65,6 +65,8 @@ internal sealed class MemoryInspectorForm : Form
         int ProcessId, string ProcessName, DateTime SavedAtUtc, string ModuleName, string ModuleOffset);
     private sealed record SavedTelemetryValue(
         string Key, string Caption, string Value, string StorageType, DateTime SavedAtUtc);
+    private sealed record FrozenTelemetryValue(
+        string Key, string Caption, ulong Address, byte[] Bytes, int ProcessId, string DisplayValue);
 
     // Offsets from SM64CoopDX's x64 MarioState layout in include/types.h.
     // The bridge transmits MarioState._pointer; every offset is range-checked
@@ -176,10 +178,12 @@ internal sealed class MemoryInspectorForm : Form
     private bool _updatingEditToggle;
     private readonly string _userDataFolder;
     private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 250 };
+    private readonly System.Windows.Forms.Timer _freezeTimer = new() { Interval = 100 };
     private readonly Label _telemetryStatus = new();
     private readonly Dictionary<string, Label> _telemetryValueLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ToolStripMenuItem> _telemetryLocateActions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ToolStripMenuItem> _telemetrySaveActions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ToolStripMenuItem> _telemetryFreezeActions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Button> _telemetryActionButtons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Label> _telemetryMappedLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Label> _telemetryFunctioningLabels = new(StringComparer.Ordinal);
@@ -193,6 +197,7 @@ internal sealed class MemoryInspectorForm : Form
     private readonly Dictionary<string, SavedTelemetryAddress> _savedTelemetryAddresses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SavedTelemetryValue> _savedTelemetryValues = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ulong> _resolvedTelemetryAddresses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, FrozenTelemetryValue> _frozenTelemetryValues = new(StringComparer.Ordinal);
     private static readonly Color TelemetryRowGreen = Color.FromArgb(25, 66, 39);
     private static readonly Color TelemetryRowYellow = Color.FromArgb(78, 66, 29);
     private static readonly Color TelemetryRowRed = Color.FromArgb(76, 34, 35);
@@ -230,6 +235,7 @@ internal sealed class MemoryInspectorForm : Form
             UpdateTelemetryLocateButtons();
         };
         _telemetryTimer.Start();
+        _freezeTimer.Tick += (_, _) => ApplyFrozenTelemetryValues();
         _tabs.SelectedIndexChanged += (_, _) =>
         {
             if (_tabs.SelectedIndex == 3)
@@ -239,6 +245,9 @@ internal sealed class MemoryInspectorForm : Form
         {
             _telemetryTimer.Stop();
             _telemetryTimer.Dispose();
+            _freezeTimer.Stop();
+            _freezeTimer.Dispose();
+            _frozenTelemetryValues.Clear();
             CloseProcessHandle();
         };
     }
@@ -289,6 +298,8 @@ internal sealed class MemoryInspectorForm : Form
                 _editMemoryModeAction.Checked = _allowMemoryEdits.Checked;
             if (_memoryEditByteAction is not null)
                 _memoryEditByteAction.Enabled = _allowMemoryEdits.Checked;
+            if (!_allowMemoryEdits.Checked && _frozenTelemetryValues.Count > 0)
+                ClearFrozenTelemetryValues("Congelamento encerrado porque a edição foi desabilitada.");
             UpdateMemoryModeUi();
             UpdateScanActionStates();
         };
@@ -878,9 +889,16 @@ internal sealed class MemoryInspectorForm : Form
                     actionsMenu,
                     "▣  Salvar variável",
                     (_, _) => SaveOrEditTelemetryValue(key, fieldCaption));
+                actionsMenu.Items.Add(new ToolStripSeparator());
+                var freezeAction = AddActionMenuItem(
+                    actionsMenu,
+                    "❄  Congelar variável",
+                    (_, _) => ToggleFreezeTelemetryVariable(key, fieldCaption),
+                    false);
 
                 _telemetryLocateActions[key] = locateAction;
                 _telemetrySaveActions[key] = saveAction;
+                _telemetryFreezeActions[key] = freezeAction;
 
                 var actionsButton = StyledActionsButton(actionsMenu, 92);
                 actionsButton.Height = 22;
@@ -1117,20 +1135,30 @@ internal sealed class MemoryInspectorForm : Form
             entry.Value.Text = mapped ? "⌕  Ver endereço" : "⌕  Localizar endereço";
             entry.Value.Enabled = available && (mapped || _telemetryRawValues.ContainsKey(key));
 
+            bool savedAddressUsable = saved && mapped && CanReadSavedTelemetryField(key);
             if (_telemetrySaveActions.TryGetValue(key, out ToolStripMenuItem? saveAction))
             {
                 saveAction.Text = saved ? "✎  Editar variável" : "▣  Salvar variável";
-                bool savedAddressUsable = saved && mapped && CanReadSavedTelemetryField(key);
                 bool canSaveNew = available && mapped && _telemetryRawValues.ContainsKey(key);
                 saveAction.Enabled = !_telemetryLocateInProgress
                     && (savedAddressUsable || (!saved && canSaveNew));
+            }
+
+            bool frozen = _frozenTelemetryValues.ContainsKey(key);
+            if (_telemetryFreezeActions.TryGetValue(key, out ToolStripMenuItem? freezeAction))
+            {
+                freezeAction.Text = frozen ? "■  Descongelar variável" : "❄  Congelar variável";
+                freezeAction.Enabled = frozen
+                    || (savedAddressUsable && _allowMemoryEdits.Checked && !_telemetryLocateInProgress);
             }
 
             if (_telemetryActionButtons.TryGetValue(key, out Button? actionsButton))
             {
                 bool saveEnabled = _telemetrySaveActions.TryGetValue(key, out ToolStripMenuItem? action)
                     && action.Enabled;
-                actionsButton.Enabled = entry.Value.Enabled || saveEnabled;
+                bool freezeEnabled = _telemetryFreezeActions.TryGetValue(key, out ToolStripMenuItem? freeze)
+                    && freeze.Enabled;
+                actionsButton.Enabled = entry.Value.Enabled || saveEnabled || freezeEnabled;
             }
         }
     }
@@ -1772,6 +1800,150 @@ internal sealed class MemoryInspectorForm : Form
         return true;
     }
 
+    private void ToggleFreezeTelemetryVariable(string key, string caption)
+    {
+        if (_frozenTelemetryValues.ContainsKey(key))
+        {
+            StopFrozenTelemetryValue(key, "Congelamento encerrado pelo usuário.");
+            return;
+        }
+
+        FreezeTelemetryVariable(key, caption);
+    }
+
+    private void FreezeTelemetryVariable(string key, string caption)
+    {
+        if (!TryGetValidatedTelemetryField(key, out ulong address, out _, out string currentValue, out string error))
+        {
+            MessageBox.Show(this, error, "Não foi possível congelar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        if (!_allowMemoryEdits.Checked)
+        {
+            MessageBox.Show(this,
+                "Para congelar uma variável, primeiro habilite Permitir edição. O aviso de risco continuará sendo exibido.",
+                "Edição desabilitada", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        bool bridgeFresh = _telemetryFrame >= 0
+            && DateTime.UtcNow - _telemetryLastWriteUtc <= TimeSpan.FromSeconds(3)
+            && _telemetryRawValues.ContainsKey(key);
+        if (!bridgeFresh)
+        {
+            DialogResult continueWithoutBridge = MessageBox.Show(
+                this,
+                "A telemetria do CoopDX Memory Bridge não está ativa. O congelamento usará o endereço salvo que ainda pode ser lido neste processo. Sem o mod, o Launcher não consegue confirmar ao vivo que o endereço continua representando o mesmo campo.\n\nUse somente em um teste local/offline e não em partidas multiplayer. Deseja continuar?",
+                "Congelar variável salva sem o mod",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (continueWithoutBridge != DialogResult.Yes)
+                return;
+        }
+
+        DialogResult freezeConsent = MessageBox.Show(
+            this,
+            $"Congelar {caption} no valor escolhido?\n\nEnquanto estiver ativo, o Launcher reaplicará esse valor ao processo atual a cada 100 ms. Isso pode interferir na lógica do jogo. Use apenas em testes locais/offline, nunca para interferir em partidas multiplayer.\n\nDeseja continuar?",
+            "Confirmar congelamento",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning);
+        if (freezeConsent != DialogResult.Yes)
+            return;
+
+        TelemetryFieldDefinition definition = TelemetryFieldDefinitions[key];
+        int typeIndex = GetTelemetryScanTypeIndex(definition.StorageType);
+        string? writtenValue = EditMemoryValue(address, typeIndex, currentValue);
+        if (writtenValue is null)
+            return;
+
+        if (!TryGetSearchBytes(writtenValue, typeIndex, out byte[] frozenBytes, out _, out string parseError))
+        {
+            MessageBox.Show(this, parseError, "Valor inválido", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        _frozenTelemetryValues[key] = new FrozenTelemetryValue(
+            key, caption, address, frozenBytes, _selectedPid, writtenValue);
+        _freezeTimer.Start();
+        _telemetryLocateStatus = $"{caption}: congelada em {writtenValue}.";
+        UpdateTelemetryLocateButtons();
+        _telemetryStatus.Text = $"CONGELADA • {caption} = {writtenValue} • PID {_selectedPid}";
+    }
+
+    private void StopFrozenTelemetryValue(string key, string reason)
+    {
+        if (!_frozenTelemetryValues.Remove(key, out FrozenTelemetryValue? frozen))
+            return;
+
+        if (_frozenTelemetryValues.Count == 0)
+            _freezeTimer.Stop();
+
+        _telemetryLocateStatus = $"{frozen.Caption}: {reason}";
+        UpdateTelemetryLocateButtons();
+        _telemetryStatus.Text = $"{reason} ({frozen.Caption}).";
+    }
+
+    private void ClearFrozenTelemetryValues(string reason)
+    {
+        if (_frozenTelemetryValues.Count == 0)
+        {
+            _freezeTimer.Stop();
+            return;
+        }
+
+        string captions = string.Join(", ", _frozenTelemetryValues.Values.Select(item => item.Caption));
+        _frozenTelemetryValues.Clear();
+        _freezeTimer.Stop();
+        _telemetryLocateStatus = reason;
+        UpdateTelemetryLocateButtons();
+        _telemetryStatus.Text = $"{reason} {captions}";
+    }
+
+    private void ApplyFrozenTelemetryValues()
+    {
+        if (_frozenTelemetryValues.Count == 0)
+        {
+            _freezeTimer.Stop();
+            return;
+        }
+
+        if (!_allowMemoryEdits.Checked || _processHandle == IntPtr.Zero || _selectedPid <= 0)
+        {
+            ClearFrozenTelemetryValues("Congelamento interrompido: o processo não está mais aberto para escrita.");
+            return;
+        }
+
+        foreach (FrozenTelemetryValue frozen in _frozenTelemetryValues.Values.ToArray())
+        {
+            if (frozen.ProcessId != _selectedPid)
+            {
+                StopFrozenTelemetryValue(frozen.Key, "Congelamento interrompido porque o processo mudou.");
+                continue;
+            }
+
+            var probe = new byte[frozen.Bytes.Length];
+            bool readable = ReadProcessMemory(_processHandle,
+                new IntPtr(unchecked((long)frozen.Address)),
+                probe, (UIntPtr)probe.Length, out UIntPtr bytesRead);
+            if (!readable || bytesRead.ToUInt64() != (ulong)probe.Length)
+            {
+                StopFrozenTelemetryValue(frozen.Key, "Congelamento interrompido: o endereço deixou de ser legível.");
+                continue;
+            }
+
+            bool written = WriteProcessMemory(_processHandle,
+                new IntPtr(unchecked((long)frozen.Address)),
+                frozen.Bytes, (UIntPtr)frozen.Bytes.Length, out UIntPtr bytesWritten);
+            if (!written || bytesWritten.ToUInt64() != (ulong)frozen.Bytes.Length)
+            {
+                int win32Error = Marshal.GetLastWin32Error();
+                StopFrozenTelemetryValue(frozen.Key,
+                    $"Congelamento interrompido por falha de gravação (Win32 {win32Error}).");
+            }
+        }
+    }
+
     private void SaveOrEditTelemetryValue(string key, string caption)
     {
         if (_savedTelemetryValues.ContainsKey(key))
@@ -2365,6 +2537,7 @@ internal sealed class MemoryInspectorForm : Form
 
         if (_processes.Items.Count == 0)
         {
+            ClearFrozenTelemetryValues("Congelamento encerrado porque o SM64CoopDX foi fechado.");
             CloseProcessHandle();
             _selectedPid = 0;
             SetEditToggle(false);
@@ -2389,6 +2562,7 @@ internal sealed class MemoryInspectorForm : Form
     private void SelectProcess()
     {
         if (_processes.SelectedItem is not ProcessItem item) return;
+        ClearFrozenTelemetryValues("Congelamento encerrado porque o processo foi alterado.");
         CloseProcessHandle();
         _selectedPid = item.Id;
         _telemetryFrame = -1;
