@@ -23,13 +23,22 @@ local function as_integer(value)
     return string.format("%.0f", as_number(value))
 end
 
+-- CObject._pointer is exposed by SM64CoopDX as a 64-bit Lua integer.
+-- Keep it in integer formatting so large addresses are not rounded as doubles.
+local function as_pointer(value)
+    if type(value) ~= "number" then
+        return "0"
+    end
+    return string.format("%d", value)
+end
+
 local function publish_local_mario(m)
     if m == nil or m.playerIndex ~= 0 or m.pos == nil or m.vel == nil or m.faceAngle == nil then
         return
     end
 
     local payload = table.concat({
-        "CDX1",
+        "CDX2",
         as_integer(sampleCounter),
         as_integer(m.playerIndex),
         as_float(m.pos.x),
@@ -73,7 +82,8 @@ local function publish_local_mario(m)
         as_float(m.peakHeight),
         as_float(m.quicksandDepth),
         as_integer(m.terrainSoundAddend),
-        as_integer(m.collidedObjInteractTypes)
+        as_integer(m.collidedObjInteractTypes),
+        as_pointer(m._pointer)
     }, "|")
 
     -- One short local save every 15 game frames; no network packets are sent.
